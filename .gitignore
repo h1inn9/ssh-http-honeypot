@@ -1,0 +1,30 @@
+# Private keys & secrets
+SSH_Keys_to_Honeypot/
+hostkey
+*.key
+*.pem
+.env
+.env.*
+
+# Personal notes,
+my_writing.md
+PLAN.md
+giới thiệu đề tài.md
+docs/
+
+# Go build & exported data
+*.exe
+*.out
+*.csv
+bin/
+
+# Python (scripts/ml)
+__pycache__/
+*.pyc
+.venv/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

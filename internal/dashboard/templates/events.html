@@ -1,0 +1,137 @@
+{{define "content"}}
+<style>
+    .filter-bar {
+        display: flex;
+        gap: 1rem;
+        align-items: center;
+        margin-bottom: 1.5rem;
+        flex-wrap: wrap;
+    }
+    .filter-bar select, .filter-bar input {
+        padding: 0.5rem 0.75rem;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        font-size: 0.9rem;
+    }
+    .filter-btn {
+        background-color: var(--primary);
+        color: white;
+        border: none;
+        padding: 0.5rem 1rem;
+        border-radius: 6px;
+        cursor: pointer;
+        font-weight: 500;
+    }
+    .filter-btn:hover { background-color: var(--primary-hover); }
+    .table-container {
+        overflow-x: auto;
+    }
+    .code-snippet {
+        font-family: monospace;
+        background: #f1f5f9;
+        padding: 2px 4px;
+        border-radius: 4px;
+        font-size: 0.85rem;
+        word-break: break-all;
+    }
+</style>
+
+<div class="card">
+    <div class="card-header">🔍 Bộ Lọc Sự Kiện Tấn Công</div>
+    <div class="filter-bar">
+        <select id="filter-type">
+            <option value="">Tất cả loại giao thức</option>
+            <option value="ssh">SSH Honeypot</option>
+            <option value="http">HTTP Honeypot</option>
+        </select>
+        <input type="text" id="filter-ip" placeholder="Lọc theo IP nguồn...">
+        <button class="filter-btn" id="btn-filter">Áp dụng bộ lọc</button>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">📋 Danh Sách Sự Kiện Đã Ghi Nhận (Tối đa 100)</div>
+    <div class="table-container">
+        <table>
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Thời gian</th>
+                    <th>Loại</th>
+                    <th>IP Nguồn</th>
+                    <th>Port Đích</th>
+                    <th>Chi Tiết Tấn Công (User / Lệnh / Path / Body)</th>
+                </tr>
+            </thead>
+            <tbody id="events-table-body">
+                <tr><td colspan="6" style="text-align: center; color: var(--text-muted);">Đang tải dữ liệu sự kiện...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+async function loadEvents() {
+    const tbody = document.getElementById("events-table-body");
+    const typ = document.getElementById("filter-type").value;
+    const ip = document.getElementById("filter-ip").value.trim();
+
+    const params = new URLSearchParams();
+    if (typ) params.set("type", typ);
+    if (ip) params.set("source_ip", ip);
+    params.set("limit", "100");
+
+    try {
+        const res = await fetch("/api/events?" + params.toString());
+        if (!res.ok) throw new Error("Lỗi nạp danh sách sự kiện");
+        const events = await res.json();
+
+        if (!events || events.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--text-muted);">Không tìm thấy sự kiện nào phù hợp.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = events.map(e => {
+            const shortID = e.id.substring(0, 8) + '...';
+            const timeStr = new Date(e.timestamp).toLocaleString("vi-VN");
+            const typeBadge = e.type === "ssh" 
+                ? '<span class="badge badge-ssh">SSH</span>' 
+                : '<span class="badge badge-http">HTTP</span>';
+
+            let details = "";
+            if (e.type === "ssh") {
+                const user = e.ssh_user ? `User: <b>${escapeHtml(e.ssh_user)}</b>` : "";
+                const cmds = e.ssh_commands ? `<br>Lệnh: <span class="code-snippet">${escapeHtml(e.ssh_commands.replace(/\n/g, '; '))}</span>` : "";
+                details = user + cmds;
+            } else {
+                const method = `<b>${e.http_method || 'GET'}</b> ${escapeHtml(e.http_path || '/')}`;
+                const body = e.http_body ? `<br>Body: <span class="code-snippet">${escapeHtml(e.http_body)}</span>` : "";
+                details = method + body;
+            }
+
+            return `
+                <tr>
+                    <td title="${e.id}">${shortID}</td>
+                    <td>${timeStr}</td>
+                    <td>${typeBadge}</td>
+                    <td><b>${escapeHtml(e.source_ip)}</b>:${e.source_port}</td>
+                    <td>${e.dest_port}</td>
+                    <td>${details}</td>
+                </tr>
+            `;
+        }).join("");
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--danger);">Lỗi tải dữ liệu: ${err.message}</td></tr>`;
+    }
+}
+
+function escapeHtml(str) {
+    if (!str) return "";
+    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+document.getElementById("btn-filter").addEventListener("click", loadEvents);
+document.addEventListener("DOMContentLoaded", loadEvents);
+</script>
+{{end}}
+

@@ -1,0 +1,101 @@
+{{define "content"}}
+<div class="card">
+    <div class="card-header">📊 Thống Kê Tần Suất Kỹ Thuật MITRE ATT&CK</div>
+    <div style="position: relative; height: 260px; width: 100%;">
+        <canvas id="chart-top-techniques"></canvas>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <span>⚔️ Nhật Ký Phân Loại Hành Vi Tấn Công (MITRE ATT&CK)</span>
+        <span id="attacks-count-badge" class="badge badge-ssh">0 Mappings</span>
+    </div>
+    <div style="overflow-x: auto;">
+        <table>
+            <thead>
+                <tr>
+                    <th>Tactic</th>
+                    <th>Technique ID</th>
+                    <th>Tên Kỹ Thuật</th>
+                    <th>Mức Tin Cậy</th>
+                    <th>Thời Điểm Phát Hiện</th>
+                </tr>
+            </thead>
+            <tbody id="attacks-table-body">
+                <tr><td colspan="5" style="text-align: center; color: var(--text-muted);">Đang tải dữ liệu phân loại ATT&CK...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+async function loadAttacks() {
+    const tbody = document.getElementById("attacks-table-body");
+    try {
+        // Nạp danh sách mappings
+        const res = await fetch("/api/attacks");
+        if (!res.ok) throw new Error("Lỗi nạp danh sách ATT&CK mappings");
+        const attacks = await res.json();
+
+        document.getElementById("attacks-count-badge").textContent = `${attacks.length} Mappings`;
+
+        if (!attacks || attacks.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-muted);">Chưa ghi nhận hành vi khớp MITRE ATT&CK nào.</td></tr>';
+        } else {
+            tbody.innerHTML = attacks.map(a => {
+                const timeStr = new Date(a.detected_at).toLocaleString("vi-VN");
+                const confClass = a.confidence === "high" ? "badge-high" : (a.confidence === "medium" ? "badge-medium" : "badge-low");
+
+                return `
+                    <tr>
+                        <td><b>${escapeHtml(a.tactic_name)}</b> <span style="font-size: 0.8rem; color: var(--text-muted);">(${escapeHtml(a.tactic_id)})</span></td>
+                        <td><code>${escapeHtml(a.technique_id)}</code></td>
+                        <td>${escapeHtml(a.technique_name)}</td>
+                        <td><span class="badge ${confClass}">${a.confidence.toUpperCase()}</span></td>
+                        <td>${timeStr}</td>
+                    </tr>
+                `;
+            }).join("");
+        }
+
+        // Nạp thống kê vẽ Horizontal Bar Chart
+        const statsRes = await fetch("/api/stats");
+        if (statsRes.ok) {
+            const stats = await statsRes.json();
+            const techLabels = (stats.top_techniques || []).map(t => `${t.technique_id} - ${t.technique_name}`);
+            const techCounts = (stats.top_techniques || []).map(t => t.count);
+
+            new Chart(document.getElementById("chart-top-techniques"), {
+                type: "bar",
+                data: {
+                    labels: techLabels.length ? techLabels : ["Chưa có dữ liệu"],
+                    datasets: [{
+                        label: "Số lần phát hiện",
+                        data: techCounts.length ? techCounts : [0],
+                        backgroundColor: "#ef4444"
+                    }]
+                },
+                options: {
+                    indexAxis: "y",
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: { x: { beginAtZero: true, ticks: { precision: 0 } } }
+                }
+            });
+        }
+
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--danger);">Lỗi tải dữ liệu: ${err.message}</td></tr>`;
+    }
+}
+
+function escapeHtml(str) {
+    if (!str) return "";
+    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+document.addEventListener("DOMContentLoaded", loadAttacks);
+</script>
+{{end}}
+

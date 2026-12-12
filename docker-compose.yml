@@ -1,0 +1,83 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: honeypot-postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: honeypot
+      POSTGRES_PASSWORD: honeypot_pass
+      POSTGRES_DB: honeypot_db
+    volumes:
+      - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U honeypot -d honeypot_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - honeypot-net
+
+  backend:
+    build:
+      context: .
+      dockerfile: cmd/backend/Dockerfile
+    container_name: honeypot-backend
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=honeypot
+      - DB_PASSWORD=honeypot_pass
+      - DB_NAME=honeypot_db
+      - BACKEND_ADDR=0.0.0.0:9090
+      - CHANNEL_BUFFER_SIZE=1000
+    networks:
+      - honeypot-net
+
+  ssh-honeypot:
+    build:
+      context: .
+      dockerfile: cmd/ssh-honeypot/Dockerfile
+    container_name: honeypot-ssh
+    restart: unless-stopped
+    ports:
+      - "2222:2222"
+    depends_on:
+      - backend
+    environment:
+      - SSH_LISTEN_ADDR=0.0.0.0:2222
+      - BACKEND_API_URL=http://backend:9090
+    networks:
+      - honeypot-net
+
+  http-honeypot:
+    build:
+      context: .
+      dockerfile: cmd/http-honeypot/Dockerfile
+    container_name: honeypot-http
+    restart: unless-stopped
+    ports:
+      - "4488:8080"
+    depends_on:
+      - backend
+    environment:
+      - HTTP_LISTEN_ADDR=0.0.0.0:8080
+      - BACKEND_API_URL=http://backend:9090
+    networks:
+      - honeypot-net
+
+volumes:
+  pgdata:
+
+networks:
+  honeypot-net:
+    driver: bridge
+
