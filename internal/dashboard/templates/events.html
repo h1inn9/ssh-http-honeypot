@@ -37,34 +37,34 @@
 </style>
 
 <div class="card">
-    <div class="card-header">🔍 Bộ Lọc Sự Kiện Tấn Công</div>
+    <div class="card-header">🔍 Attack Event Filter</div>
     <div class="filter-bar">
         <select id="filter-type">
-            <option value="">Tất cả loại giao thức</option>
+            <option value="">All Protocols</option>
             <option value="ssh">SSH Honeypot</option>
             <option value="http">HTTP Honeypot</option>
         </select>
-        <input type="text" id="filter-ip" placeholder="Lọc theo IP nguồn...">
-        <button class="filter-btn" id="btn-filter">Áp dụng bộ lọc</button>
+        <input type="text" id="filter-ip" placeholder="Filter by source IP...">
+        <button class="filter-btn" id="btn-filter">Apply Filter</button>
     </div>
 </div>
 
 <div class="card">
-    <div class="card-header">📋 Danh Sách Sự Kiện Đã Ghi Nhận (Tối đa 100)</div>
+    <div class="card-header">📋 Recorded Attack Events (Max 100)</div>
     <div class="table-container">
         <table>
             <thead>
                 <tr>
                     <th>ID</th>
-                    <th>Thời gian</th>
-                    <th>Loại</th>
-                    <th>IP Nguồn</th>
-                    <th>Port Đích</th>
-                    <th>Chi Tiết Tấn Công (User / Lệnh / Path / Body)</th>
+                    <th>Timestamp</th>
+                    <th>Type</th>
+                    <th>Source IP</th>
+                    <th>Dest Port</th>
+                    <th>Attack Details (User / Commands / Path / Body)</th>
                 </tr>
             </thead>
             <tbody id="events-table-body">
-                <tr><td colspan="6" style="text-align: center; color: var(--text-muted);">Đang tải dữ liệu sự kiện...</td></tr>
+                <tr><td colspan="6" style="text-align: center; color: var(--text-muted);">Loading event data...</td></tr>
             </tbody>
         </table>
     </div>
@@ -83,17 +83,18 @@ async function loadEvents() {
 
     try {
         const res = await fetch("/api/events?" + params.toString());
-        if (!res.ok) throw new Error("Lỗi nạp danh sách sự kiện");
+        if (!res.ok) throw new Error("Failed to load events list");
         const events = await res.json();
 
         if (!events || events.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--text-muted);">Không tìm thấy sự kiện nào phù hợp.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--text-muted);">No matching events found.</td></tr>';
             return;
         }
 
         tbody.innerHTML = events.map(e => {
-            const shortID = e.id.substring(0, 8) + '...';
-            const timeStr = new Date(e.timestamp).toLocaleString("vi-VN");
+            const safeId = escapeHtml(e.id);
+            const shortID = escapeHtml(String(e.id || "").substring(0, 8) + "...");
+            const timeStr = escapeHtml(new Date(e.timestamp).toLocaleString("en-US"));
             const typeBadge = e.type === "ssh" 
                 ? '<span class="badge badge-ssh">SSH</span>' 
                 : '<span class="badge badge-http">HTTP</span>';
@@ -101,33 +102,40 @@ async function loadEvents() {
             let details = "";
             if (e.type === "ssh") {
                 const user = e.ssh_user ? `User: <b>${escapeHtml(e.ssh_user)}</b>` : "";
-                const cmds = e.ssh_commands ? `<br>Lệnh: <span class="code-snippet">${escapeHtml(e.ssh_commands.replace(/\n/g, '; '))}</span>` : "";
-                details = user + cmds;
+                const dur = Number(e.duration_ms) > 0 ? ` <span style="color: var(--text-muted); font-size: 0.8rem;">(${Number(e.duration_ms)}ms)</span>` : "";
+                const cmds = e.ssh_commands ? `<br>Commands: <span class="code-snippet">${escapeHtml(String(e.ssh_commands).replace(/\n/g, '; '))}</span>` : "";
+                details = user + dur + cmds;
             } else {
-                const method = `<b>${e.http_method || 'GET'}</b> ${escapeHtml(e.http_path || '/')}`;
+                const statusPrefix = Number(e.http_status) > 0 ? `<span class="badge badge-http">${Number(e.http_status)}</span> ` : "";
+                const method = `${statusPrefix}<b>${escapeHtml(e.http_method || 'GET')}</b> ${escapeHtml(e.http_path || '/')}`;
                 const body = e.http_body ? `<br>Body: <span class="code-snippet">${escapeHtml(e.http_body)}</span>` : "";
                 details = method + body;
             }
 
             return `
                 <tr>
-                    <td title="${e.id}">${shortID}</td>
+                    <td title="${safeId}">${shortID}</td>
                     <td>${timeStr}</td>
                     <td>${typeBadge}</td>
-                    <td><b>${escapeHtml(e.source_ip)}</b>:${e.source_port}</td>
-                    <td>${e.dest_port}</td>
+                    <td><b>${escapeHtml(e.source_ip)}</b>:${escapeHtml(e.source_port)}</td>
+                    <td>${escapeHtml(e.dest_port)}</td>
                     <td>${details}</td>
                 </tr>
             `;
         }).join("");
     } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--danger);">Lỗi tải dữ liệu: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--danger);">Failed to load data: ${escapeHtml(err.message)}</td></tr>`;
     }
 }
 
 function escapeHtml(str) {
-    if (!str) return "";
-    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    if (str === null || str === undefined) return "";
+    return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
 }
 
 document.getElementById("btn-filter").addEventListener("click", loadEvents);

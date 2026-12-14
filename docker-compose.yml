@@ -1,22 +1,32 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:16-alpine
     container_name: honeypot-postgres
     restart: unless-stopped
-    ports:
-      - "5432:5432"
     environment:
-      POSTGRES_USER: honeypot
-      POSTGRES_PASSWORD: honeypot_pass
-      POSTGRES_DB: honeypot_db
+      POSTGRES_USER: ${DB_USER:-honeypot}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-honeypot_pass}
+      POSTGRES_DB: ${DB_NAME:-honeypot_db}
     volumes:
       - ./migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U honeypot -d honeypot_db"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 5s
       retries: 5
+    logging: *default-logging
+    mem_limit: 512m
+    cpus: "1.0"
+    pids_limit: 128
+    security_opt:
+      - no-new-privileges:true
     networks:
       - honeypot-net
 
@@ -27,18 +37,30 @@ services:
     container_name: honeypot-backend
     restart: unless-stopped
     ports:
-      - "9090:9090"
+      - "${BACKEND_BIND_HOST:-127.0.0.1}:${BACKEND_PORT:-9090}:9090"
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       - DB_HOST=postgres
       - DB_PORT=5432
-      - DB_USER=honeypot
-      - DB_PASSWORD=honeypot_pass
-      - DB_NAME=honeypot_db
+      - DB_USER=${DB_USER:-honeypot}
+      - DB_PASSWORD=${DB_PASSWORD:-honeypot_pass}
+      - DB_NAME=${DB_NAME:-honeypot_db}
       - BACKEND_ADDR=0.0.0.0:9090
-      - CHANNEL_BUFFER_SIZE=1000
+      - CHANNEL_BUFFER_SIZE=${CHANNEL_BUFFER_SIZE:-1000}
+      - API_KEY=${API_KEY:-}
+    logging: *default-logging
+    mem_limit: 256m
+    cpus: "0.5"
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     networks:
       - honeypot-net
 
@@ -49,12 +71,28 @@ services:
     container_name: honeypot-ssh
     restart: unless-stopped
     ports:
-      - "2222:2222"
+      - "${SSH_PORT:-2222}:2222"
     depends_on:
       - backend
+    volumes:
+      - sshdata:/app/data
     environment:
       - SSH_LISTEN_ADDR=0.0.0.0:2222
+      - SSH_HOST_KEY_PATH=/app/data/hostkey
+      - SSH_EXPOSED_PORT=${SSH_PORT:-2222}
       - BACKEND_API_URL=http://backend:9090
+      - API_KEY=${API_KEY:-}
+    logging: *default-logging
+    mem_limit: 128m
+    cpus: "0.5"
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     networks:
       - honeypot-net
 
@@ -65,19 +103,32 @@ services:
     container_name: honeypot-http
     restart: unless-stopped
     ports:
-      - "4488:8080"
+      - "${HTTP_PORT:-4488}:8080"
     depends_on:
       - backend
     environment:
       - HTTP_LISTEN_ADDR=0.0.0.0:8080
+      - HTTP_EXPOSED_PORT=${HTTP_PORT:-4488}
       - BACKEND_API_URL=http://backend:9090
+      - API_KEY=${API_KEY:-}
+    logging: *default-logging
+    mem_limit: 128m
+    cpus: "0.5"
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     networks:
       - honeypot-net
 
 volumes:
   pgdata:
+  sshdata:
 
 networks:
   honeypot-net:
     driver: bridge
-

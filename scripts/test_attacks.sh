@@ -1,11 +1,13 @@
 #!/bin/bash
-# Script giả lập tấn công để kiểm thử hệ thống Honeypot Network
-# Chạy: bash scripts/test_attacks.sh
+# Quick attack smoke script for testing the Honeypot Network system
+# NOTE: For full assertion-based testing (functional + hardening), run:
+#       go run ./scripts/pentest
+# Run: bash scripts/test_attacks.sh
 
 BACKEND="http://localhost:9090"
 SSH_HOST="localhost"
 SSH_PORT="2222"
-HTTP_HOST="http://localhost:8080"
+HTTP_HOST="http://localhost:4488"
 
 echo "=== TEST 1: SSH Brute Force ==="
 for user in root admin test ubuntu; do
@@ -62,6 +64,6 @@ echo "  XSS payloads sent"
 
 echo ""
 echo "=== DONE ==="
-echo "Kiểm tra dashboard tại: $BACKEND/"
-echo "Kiểm tra events API: curl $BACKEND/api/events | python3 -m json.tool"
-echo "Kiểm tra stats API: curl $BACKEND/api/stats | python3 -m json.tool"
+echo "Check dashboard at: $BACKEND/"
+echo "Check events API: curl $BACKEND/api/events | python3 -m json.tool"
+echo "Check stats API: curl $BACKEND/api/stats | python3 -m json.tool"

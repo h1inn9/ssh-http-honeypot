@@ -2,8 +2,8 @@
 package api
 
 import (
-	"encoding/json"
-	"fmt"
+	"crypto/subtle"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -11,47 +11,45 @@ import (
 	"honeypot-network/internal/pipeline"
 )
 
-// handlePostEvent tiếp nhận event qua POST /api/events và đẩy vào pipeline
-func handlePostEvent(ingester *pipeline.Ingester) http.HandlerFunc {
-	// hàm lấy 1 ingester trả về 1 hàm handler
+// handlePostEvent receives events via POST /api/events and pushes them into the pipeline
+func handlePostEvent(ingester *pipeline.Ingester, apiKey string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			_, _ = w.Write([]byte(`{"error":"chỉ hỗ trợ method POST"}`))
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "only POST method is supported"})
 			return
 		}
 
-		// limit 1MB
+		if apiKey != "" {
+			provided := r.Header.Get("X-API-Key")
+			if subtle.ConstantTimeCompare([]byte(provided), []byte(apiKey)) != 1 {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+				return
+			}
+		}
+
+		// limit to 1MB
+		defer r.Body.Close()
 		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		if err != nil {
-			log.Printf("[API] Lỗi đọc body request: %v", err)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"error":"lỗi đọc body request"}`))
+			log.Printf("[API] Failed to read request body: %v", err)
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to read request body"})
 			return
 		}
-		defer r.Body.Close()
 
-		// ingest lỗi
 		id, err := ingester.Ingest(body)
 		if err != nil {
-			log.Printf("[API] Lỗi ingest event: %v", err)
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write(fmt.Appendf(nil, `{"error":"%s"}`, err.Error()))
+			log.Printf("[API] Failed to ingest event: %v", err)
+			if errors.Is(err, pipeline.ErrPipelineFull) || errors.Is(err, pipeline.ErrPipelineClosed) {
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
 
-		// response trả về loại json, id được trả từ ingestion
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		resp := map[string]string{
+		writeJSON(w, http.StatusOK, map[string]string{
 			"id":     id,
 			"status": "ok",
-		}
-		if err := json.NewEncoder(w).Encode(resp); err != nil {
-			log.Printf("[API] Lỗi ghi response: %v", err)
-		}
+		})
 	}
 }

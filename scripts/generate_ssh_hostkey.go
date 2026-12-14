@@ -10,39 +10,39 @@ import (
 	"os"
 )
 
-// main sinh RSA private key 2048-bit và lưu thành file hostkey dạng PEM cho SSH honeypot
+// main generates a 2048-bit RSA private key and saves it as a PEM hostkey file for the SSH honeypot
 func main() {
 	keyPath := "hostkey"
 	if len(os.Args) > 1 {
 		keyPath = os.Args[1]
 	}
 
-	// Tạo private key RSA 2048-bit
+	// Generate 2048-bit RSA private key
 	privateKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
-		log.Fatalf("[SCRIPTS] Lỗi sinh RSA key: %v", err)
+		log.Fatalf("[SCRIPTS] Failed to generate RSA key: %v", err)
 	}
 
-	// Encode private key sang PKCS#1 DER format
+	// Encode private key to PKCS#1 DER format
 	derBytes := x509.MarshalPKCS1PrivateKey(privateKey)
 
-	// Tạo PEM block
+	// Create PEM block
 	pemBlock := &pem.Block{
 		Type:  "RSA PRIVATE KEY",
 		Bytes: derBytes,
 	}
 
-	// Ghi file với quyền 0600 (chỉ owner đọc ghi được)
+	// Write file with 0600 permissions (owner read/write only)
 	keyFile, err := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
-		log.Fatalf("[SCRIPTS] Lỗi mở file %s: %v", keyPath, err)
+		log.Fatalf("[SCRIPTS] Failed to open file %s: %v", keyPath, err)
 	}
 	defer keyFile.Close()
 
 	if err := pem.Encode(keyFile, pemBlock); err != nil {
-		log.Fatalf("[SCRIPTS] Lỗi mã hóa PEM ra file %s: %v", keyPath, err)
+		log.Fatalf("[SCRIPTS] Failed to encode PEM to file %s: %v", keyPath, err)
 	}
 
-	log.Printf("[SCRIPTS] Đã tạo thành công SSH host key tại %s", keyPath)
+	log.Printf("[SCRIPTS] Successfully generated SSH host key at %s", keyPath)
 }
 

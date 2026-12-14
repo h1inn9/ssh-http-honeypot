@@ -13,22 +13,22 @@
 
 <div class="card">
     <div class="card-header">
-        <span>🎯 Danh Sách Chỉ Báo Xâm Nhập (Indicators of Compromise - IOC)</span>
+        <span>🎯 Indicators of Compromise (IOC) List</span>
         <span id="ioc-count-badge" class="badge badge-ssh">0 IOCs</span>
     </div>
     <div style="overflow-x: auto;">
         <table>
             <thead>
                 <tr>
-                    <th>Loại IOC</th>
-                    <th>Giá Trị Chỉ Báo</th>
-                    <th>Lần Đầu Xuất Hiện</th>
-                    <th>Lần Cuối Xuất Hiện</th>
-                    <th>Số Lần Ghi Nhận</th>
+                    <th>IOC Type</th>
+                    <th>Indicator Value</th>
+                    <th>First Seen</th>
+                    <th>Last Seen</th>
+                    <th>Count</th>
                 </tr>
             </thead>
             <tbody id="iocs-table-body">
-                <tr><td colspan="5" style="text-align: center; color: var(--text-muted);">Đang nạp danh sách IOC...</td></tr>
+                <tr><td colspan="5" style="text-align: center; color: var(--text-muted);">Loading IOC list...</td></tr>
             </tbody>
         </table>
     </div>
@@ -39,21 +39,24 @@ async function loadIOCs() {
     const tbody = document.getElementById("iocs-table-body");
     try {
         const res = await fetch("/api/iocs");
-        if (!res.ok) throw new Error("Lỗi nạp IOCs từ server");
+        if (!res.ok) throw new Error("Failed to load IOCs from server");
         const iocs = await res.json();
 
         document.getElementById("ioc-count-badge").textContent = `${iocs.length} IOCs`;
 
         if (!iocs || iocs.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-muted);">Chưa ghi nhận chỉ báo xâm nhập nào.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-muted);">No indicators of compromise recorded yet.</td></tr>';
             return;
         }
 
+        const allowedTypes = new Set(["ip", "credential", "payload", "user_agent"]);
         tbody.innerHTML = iocs.map(ioc => {
-            const firstTime = new Date(ioc.first_seen).toLocaleString("vi-VN");
-            const lastTime = new Date(ioc.last_seen).toLocaleString("vi-VN");
-            let badgeClass = "badge-ioc-" + ioc.type;
-            let typeLabel = ioc.type.toUpperCase();
+            const firstTime = escapeHtml(new Date(ioc.first_seen).toLocaleString("en-US"));
+            const lastTime = escapeHtml(new Date(ioc.last_seen).toLocaleString("en-US"));
+            const safeType = allowedTypes.has(ioc.type) ? ioc.type : "ip";
+            const badgeClass = "badge-ioc-" + safeType;
+            const typeLabel = escapeHtml(String(ioc.type || "").toUpperCase());
+            const countVal = Number(ioc.count) || 0;
 
             return `
                 <tr>
@@ -61,18 +64,23 @@ async function loadIOCs() {
                     <td><span class="code-val">${escapeHtml(ioc.value)}</span></td>
                     <td>${firstTime}</td>
                     <td>${lastTime}</td>
-                    <td><b>${ioc.count}</b></td>
+                    <td><b>${countVal}</b></td>
                 </tr>
             `;
         }).join("");
     } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--danger);">Lỗi tải IOC: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--danger);">Failed to load IOCs: ${escapeHtml(err.message)}</td></tr>`;
     }
 }
 
 function escapeHtml(str) {
-    if (!str) return "";
-    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    if (str === null || str === undefined) return "";
+    return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
 }
 
 document.addEventListener("DOMContentLoaded", loadIOCs);

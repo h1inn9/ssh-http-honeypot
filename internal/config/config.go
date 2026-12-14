@@ -7,7 +7,7 @@ import (
 	"strconv"
 )
 
-// Config chứa toàn bộ cấu hình hệ thống, đọc từ biến môi trường
+// Config holds all system configuration loaded from environment variables
 type Config struct {
 	// Database
 	DBHost     string // default: "postgres"
@@ -19,30 +19,23 @@ type Config struct {
 	// SSH Honeypot
 	SSHListenAddr  string // default: "0.0.0.0:2222"
 	SSHHostKeyPath string // default: "/app/hostkey"
+	SSHExposedPort int    // default: 2222
 
 	// HTTP Honeypot
-	HTTPListenAddr string // default: "0.0.0.0:8080"
+	HTTPListenAddr  string // default: "0.0.0.0:8080"
+	HTTPExposedPort int    // default: 4488
 
 	// Backend
 	BackendAddr   string // default: "0.0.0.0:9090"
-	BackendAPIURL string // default: "http://backend:9090" (dùng bởi honeypot để gửi event)
+	BackendAPIURL string // default: "http://backend:9090" (used by honeypots to send events)
+	APIKey        string // shared secret for POST /api/events
 
 	// Pipeline
 	ChannelBufferSize int // default: 1000
 }
 
-// Load đọc cấu hình từ biến môi trường với fallback mặc định
+// Load reads configuration from environment variables with default fallbacks
 func Load() Config {
-	bufferSize := 1000
-	if bufStr := os.Getenv("CHANNEL_BUFFER_SIZE"); bufStr != "" {
-		parsed, err := strconv.Atoi(bufStr)
-		if err != nil {
-			log.Printf("[CONFIG] Lỗi parse CHANNEL_BUFFER_SIZE (%s), dùng mặc định %d: %v", bufStr, bufferSize, err)
-		} else {
-			bufferSize = parsed
-		}
-	}
-
 	return Config{
 		DBHost:            getEnv("DB_HOST", "postgres"),
 		DBPort:            getEnv("DB_PORT", "5432"),
@@ -51,14 +44,31 @@ func Load() Config {
 		DBName:            getEnv("DB_NAME", "honeypot_db"),
 		SSHListenAddr:     getEnv("SSH_LISTEN_ADDR", "0.0.0.0:2222"),
 		SSHHostKeyPath:    getEnv("SSH_HOST_KEY_PATH", "/app/hostkey"),
+		SSHExposedPort:    getEnvInt("SSH_EXPOSED_PORT", 2222),
 		HTTPListenAddr:    getEnv("HTTP_LISTEN_ADDR", "0.0.0.0:8080"),
+		HTTPExposedPort:   getEnvInt("HTTP_EXPOSED_PORT", 4488),
 		BackendAddr:       getEnv("BACKEND_ADDR", "0.0.0.0:9090"),
 		BackendAPIURL:     getEnv("BACKEND_API_URL", "http://backend:9090"),
-		ChannelBufferSize: bufferSize,
+		APIKey:            os.Getenv("API_KEY"),
+		ChannelBufferSize: getEnvInt("CHANNEL_BUFFER_SIZE", 1000),
 	}
 }
 
-// getEnv lấy giá trị biến môi trường hoặc trả về giá trị fallback nếu chưa cấu hình
+// getEnvInt reads a positive integer environment variable or falls back to default
+func getEnvInt(key string, fallback int) int {
+	valStr := os.Getenv(key)
+	if valStr == "" {
+		return fallback
+	}
+	parsed, err := strconv.Atoi(valStr)
+	if err != nil || parsed <= 0 {
+		log.Printf("[CONFIG] Failed to parse %s (%q), using default %d", key, valStr, fallback)
+		return fallback
+	}
+	return parsed
+}
+
+// getEnv returns the environment variable value or the fallback value if unset
 func getEnv(key, fallback string) string {
 	val := os.Getenv(key)
 	if val == "" {

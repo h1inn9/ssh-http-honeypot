@@ -11,22 +11,31 @@ import (
 	"honeypot-network/internal/pipeline"
 )
 
-// writeJSON ghi mã HTTP status và serialize dữ liệu sang định dạng JSON
+// writeJSON writes the HTTP status code and serializes data to JSON format
 func writeJSON(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(data); err != nil {
-		log.Printf("[API] Lỗi encode JSON response: %v", err)
+		log.Printf("[API] Failed to encode JSON response: %v", err)
 	}
 }
 
-// parseEventFilter trích xuất các tham số bộ lọc từ URL query
-func parseEventFilter(r *http.Request) pipeline.EventFilter {
-	q := r.URL.Query()
-	limit := 100
-	if l, err := strconv.Atoi(q.Get("limit")); err == nil && l > 0 {
+// parseLimit extracts a bounded limit query parameter with default and max caps
+func parseLimit(r *http.Request, defaultLimit, maxLimit int) int {
+	limit := defaultLimit
+	if l, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && l > 0 {
 		limit = l
 	}
+	if limit > maxLimit {
+		return maxLimit
+	}
+	return limit
+}
+
+// parseEventFilter extracts filter parameters from the URL query string
+func parseEventFilter(r *http.Request) pipeline.EventFilter {
+	q := r.URL.Query()
+	limit := parseLimit(r, 100, 1000)
 
 	var fromTime, toTime time.Time
 	if f := q.Get("from"); f != "" {
@@ -49,53 +58,55 @@ func parseEventFilter(r *http.Request) pipeline.EventFilter {
 	}
 }
 
-// handleGetEvents xử lý GET /api/events với hỗ trợ lọc theo type, source_ip, thời gian và limit
+// handleGetEvents handles GET /api/events with filtering by type, source_ip, time range, and limit
 func handleGetEvents(storage *pipeline.Storage) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		filter := parseEventFilter(r)
 		events, err := storage.QueryEvents(r.Context(), filter)
 		if err != nil {
-			log.Printf("[API] Lỗi truy vấn events: %v", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "lỗi truy vấn cơ sở dữ liệu"})
+			log.Printf("[API] Failed to query events: %v", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database query error"})
 			return
 		}
 		writeJSON(w, http.StatusOK, events)
 	}
 }
 
-// handleGetIOCs xử lý GET /api/iocs trả về danh sách chỉ báo xâm nhập
+// handleGetIOCs handles GET /api/iocs and returns the list of indicators of compromise
 func handleGetIOCs(storage *pipeline.Storage) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		iocs, err := storage.QueryIOCs(r.Context())
+		limit := parseLimit(r, 200, 1000)
+		iocs, err := storage.QueryIOCs(r.Context(), limit)
 		if err != nil {
-			log.Printf("[API] Lỗi truy vấn iocs: %v", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "lỗi truy vấn cơ sở dữ liệu"})
+			log.Printf("[API] Failed to query iocs: %v", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database query error"})
 			return
 		}
 		writeJSON(w, http.StatusOK, iocs)
 	}
 }
 
-// handleGetAttacks xử lý GET /api/attacks trả về danh sách phân loại kỹ thuật MITRE ATT&CK
+// handleGetAttacks handles GET /api/attacks and returns the list of MITRE ATT&CK technique classifications
 func handleGetAttacks(storage *pipeline.Storage) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		attacks, err := storage.QueryAttackMappings(r.Context())
+		limit := parseLimit(r, 200, 1000)
+		attacks, err := storage.QueryAttackMappings(r.Context(), limit)
 		if err != nil {
-			log.Printf("[API] Lỗi truy vấn attack_mappings: %v", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "lỗi truy vấn cơ sở dữ liệu"})
+			log.Printf("[API] Failed to query attack_mappings: %v", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database query error"})
 			return
 		}
 		writeJSON(w, http.StatusOK, attacks)
 	}
 }
 
-// handleGetStats xử lý GET /api/stats tổng hợp số liệu cho biểu đồ và dashboard
+// handleGetStats handles GET /api/stats and aggregates metrics for charts and the dashboard
 func handleGetStats(storage *pipeline.Storage) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		stats, err := storage.QueryStats(r.Context())
 		if err != nil {
-			log.Printf("[API] Lỗi truy vấn thống kê: %v", err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "lỗi truy vấn số liệu thống kê"})
+			log.Printf("[API] Failed to query stats: %v", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "statistics query error"})
 			return
 		}
 		writeJSON(w, http.StatusOK, stats)

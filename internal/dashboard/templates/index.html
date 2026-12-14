@@ -40,7 +40,7 @@
 
 <div class="stats-grid">
     <div class="stat-card">
-        <div class="stat-title">Tổng Sự Kiện</div>
+        <div class="stat-title">Total Events</div>
         <div class="stat-value" id="stat-total-events">0</div>
     </div>
     <div class="stat-card">
@@ -52,26 +52,26 @@
         <div class="stat-value" id="stat-http-events" style="color: #2563eb;">0</div>
     </div>
     <div class="stat-card">
-        <div class="stat-title">Tổng Chỉ Báo (IOC)</div>
+        <div class="stat-title">Total IOCs</div>
         <div class="stat-value" id="stat-total-iocs" style="color: #059669;">0</div>
     </div>
 </div>
 
 <div class="charts-grid">
     <div class="card" style="grid-column: 1 / -1;">
-        <div class="card-header">📈 Tần Suất Tấn Công Theo Giờ (24h)</div>
+        <div class="card-header">📈 Hourly Attack Frequency (24h)</div>
         <div class="chart-container">
             <canvas id="chart-events-hour"></canvas>
         </div>
     </div>
     <div class="card">
-        <div class="card-header">🌐 Top 10 IP Nguồn Tấn Công</div>
+        <div class="card-header">🌐 Top 10 Attacker Source IPs</div>
         <div class="chart-container">
             <canvas id="chart-top-ips"></canvas>
         </div>
     </div>
     <div class="card">
-        <div class="card-header">📊 Phân Bổ Giao Thức (SSH vs HTTP)</div>
+        <div class="card-header">📊 Protocol Distribution (SSH vs HTTP)</div>
         <div class="chart-container">
             <canvas id="chart-type-distribution"></canvas>
         </div>
@@ -82,16 +82,16 @@
 document.addEventListener("DOMContentLoaded", async () => {
     try {
         const res = await fetch("/api/stats");
-        if (!res.ok) throw new Error("Lỗi nạp API thống kê");
+        if (!res.ok) throw new Error("Failed to load stats API");
         const data = await res.json();
 
-        // 1. Cập nhật các card số liệu
+        // 1. Update metric cards
         document.getElementById("stat-total-events").textContent = data.total_events.toLocaleString();
         document.getElementById("stat-ssh-events").textContent = data.total_ssh_events.toLocaleString();
         document.getElementById("stat-http-events").textContent = data.total_http_events.toLocaleString();
         document.getElementById("stat-total-iocs").textContent = data.total_iocs.toLocaleString();
 
-        // 2. Line Chart: Sự kiện theo giờ
+        // 2. Line Chart: Hourly events
         const hourLabels = (data.events_per_hour || []).map(h => {
             const d = new Date(h.hour);
             return `${d.getHours()}:00`;
@@ -101,9 +101,9 @@ document.addEventListener("DOMContentLoaded", async () => {
         new Chart(document.getElementById("chart-events-hour"), {
             type: "line",
             data: {
-                labels: hourLabels.length ? hourLabels : ["Hiện tại"],
+                labels: hourLabels.length ? hourLabels : ["Now"],
                 datasets: [{
-                    label: "Số sự kiện",
+                    label: "Event Count",
                     data: hourCounts.length ? hourCounts : [0],
                     borderColor: "#2563eb",
                     backgroundColor: "rgba(37, 99, 235, 0.1)",
@@ -118,16 +118,16 @@ document.addEventListener("DOMContentLoaded", async () => {
             }
         });
 
-        // 3. Bar Chart: Top 10 IP tấn công
+        // 3. Bar Chart: Top 10 Attacker IPs
         const ipLabels = (data.top_source_ips || []).map(i => i.ip);
         const ipCounts = (data.top_source_ips || []).map(i => i.count);
 
         new Chart(document.getElementById("chart-top-ips"), {
             type: "bar",
             data: {
-                labels: ipLabels.length ? ipLabels : ["Chưa có dữ liệu"],
+                labels: ipLabels.length ? ipLabels : ["No data yet"],
                 datasets: [{
-                    label: "Số lượt tấn công",
+                    label: "Attack Count",
                     data: ipCounts.length ? ipCounts : [0],
                     backgroundColor: "#f59e0b"
                 }]
@@ -156,7 +156,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         });
 
     } catch (err) {
-        console.error("Lỗi khởi tạo dashboard:", err);
+        console.error("Failed to initialize dashboard:", err);
     }
 });
 </script>

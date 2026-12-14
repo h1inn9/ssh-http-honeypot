@@ -13,7 +13,7 @@ import (
 	"honeypot-network/internal/models"
 )
 
-// EventFilter chứa các tiêu chí lọc danh sách sự kiện
+// EventFilter contains filter criteria for querying the events list
 type EventFilter struct {
 	Type     string
 	SourceIP string
@@ -22,25 +22,40 @@ type EventFilter struct {
 	Limit    int
 }
 
-// Storage quản lý các thao tác đọc ghi dữ liệu với PostgreSQL
+// Storage manages database read/write operations with PostgreSQL
 type Storage struct {
-	// connection pool của postgresql (list các connection được tạo trong main.go và được giữ sống để các goroutine thay nhau sử dụng)
+	// PostgreSQL connection pool (connections created in main.go and kept alive for goroutines to share)
 	db           *pgxpool.Pool
 	iocExtractor *analysis.IOCExtractor
 	mitreMapper  *analysis.MITREMapper
 }
 
-// NewStorage khởi tạo Storage instance với connection pool
+// NewStorage initializes a Storage instance with a connection pool
 func NewStorage(db *pgxpool.Pool) *Storage {
-	// second db is the connnection postgresql give through db *pgxpool.Pool
+	// db is the PostgreSQL connection pool passed in via db *pgxpool.Pool
 	return &Storage{db: db}
 }
 
-// EnsureIOCUniqueIndex gộp các bản ghi IOC trùng lặp (type, value) hiện có và đảm bảo unique index tồn tại
+// EnsureSchema upgrades existing event columns idempotently and enforces IOC uniqueness
+func (s *Storage) EnsureSchema(ctx context.Context) error {
+	alterQueries := []string{
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS duration_ms BIGINT NOT NULL DEFAULT 0`,
+		`ALTER TABLE events ADD COLUMN IF NOT EXISTS http_status INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE events ALTER COLUMN ssh_user TYPE TEXT, ALTER COLUMN ssh_password TYPE TEXT, ALTER COLUMN ssh_client_ver TYPE TEXT, ALTER COLUMN http_method TYPE VARCHAR(32)`,
+	}
+	for _, q := range alterQueries {
+		if _, err := s.db.Exec(ctx, q); err != nil {
+			return fmt.Errorf("failed to migrate events schema: %w", err)
+		}
+	}
+	return s.EnsureIOCUniqueIndex(ctx)
+}
+
+// EnsureIOCUniqueIndex merges existing duplicate IOC rows by (type, value) and ensures the unique index exists
 func (s *Storage) EnsureIOCUniqueIndex(ctx context.Context) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("lỗi bắt đầu transaction chuẩn hóa bảng iocs: %w", err)
+		return fmt.Errorf("failed to begin transaction for normalizing iocs table: %w", err)
 	}
 	defer func() {
 		_ = tx.Rollback(ctx)
@@ -68,7 +83,7 @@ func (s *Storage) EnsureIOCUniqueIndex(ctx context.Context) error {
 		WHERE i.id = agg.keep_id
 	`
 	if _, err := tx.Exec(ctx, mergeQuery); err != nil {
-		return fmt.Errorf("lỗi gộp các dòng IOC trùng lặp: %w", err)
+		return fmt.Errorf("failed to merge duplicate IOC rows: %w", err)
 	}
 
 	deleteDupQuery := `
@@ -85,52 +100,52 @@ func (s *Storage) EnsureIOCUniqueIndex(ctx context.Context) error {
 		WHERE i.type = agg.type AND i.value = agg.value AND i.id <> agg.keep_id
 	`
 	if _, err := tx.Exec(ctx, deleteDupQuery); err != nil {
-		return fmt.Errorf("lỗi xóa các dòng IOC trùng lặp: %w", err)
+		return fmt.Errorf("failed to delete duplicate IOC rows: %w", err)
 	}
 
 	indexQuery := `CREATE UNIQUE INDEX IF NOT EXISTS idx_iocs_type_value ON iocs (type, value)`
 	if _, err := tx.Exec(ctx, indexQuery); err != nil {
-		return fmt.Errorf("lỗi tạo unique index idx_iocs_type_value: %w", err)
+		return fmt.Errorf("failed to create unique index idx_iocs_type_value: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("lỗi commit transaction chuẩn hóa bảng iocs: %w", err)
+		return fmt.Errorf("failed to commit transaction for normalizing iocs table: %w", err)
 	}
 	return nil
 }
 
-// SetIOCExtractor thiết lập module trích xuất IOC cho Storage
+// SetIOCExtractor configures the IOC extractor module for Storage
 func (s *Storage) SetIOCExtractor(extractor *analysis.IOCExtractor) {
 	s.iocExtractor = extractor
 }
 
-// SetMITREMapper thiết lập module ánh xạ MITRE ATT&CK cho Storage
+// SetMITREMapper configures the MITRE ATT&CK mapper module for Storage
 func (s *Storage) SetMITREMapper(mapper *analysis.MITREMapper) {
 	s.mitreMapper = mapper
 }
 
-// processIOCs trích xuất và lưu danh sách IOC tương ứng của event
+// processIOCs extracts and stores the IOCs associated with an event
 func (s *Storage) processIOCs(ctx context.Context, event models.Event) {
-	// storage 0 co extractor thi chiu chet
+	// Return early if storage has no IOC extractor configured
 	if s.iocExtractor == nil {
 		return
 	}
-	// loi cua ioc extractor
+	// Handle error from IOC extractor
 	iocs, err := s.iocExtractor.Extract(ctx, event)
 	if err != nil {
-		log.Printf("[STORAGE] Lỗi trích xuất IOC cho event ID %s: %v", event.ID, err)
+		log.Printf("[STORAGE] Failed to extract IOCs for event ID %s: %v", event.ID, err)
 		return
 	}
 	for _, ioc := range iocs {
 		if err := s.SaveIOC(ctx, ioc); err != nil {
-			log.Printf("[STORAGE] Lỗi lưu IOC (%s=%s): %v", ioc.Type, ioc.Value, err)
+			log.Printf("[STORAGE] Failed to save IOC (%s=%s): %v", ioc.Type, ioc.Value, err)
 		} else {
-			log.Printf("[STORAGE] Đã lưu IOC (type=%s, value=%q)", ioc.Type, ioc.Value)
+			log.Printf("[STORAGE] Saved IOC (type=%s, value=%q)", ioc.Type, ioc.Value)
 		}
 	}
 }
 
-// processAttackMappings ánh xạ hành vi sự kiện sang kỹ thuật MITRE ATT&CK và lưu vào database
+// processAttackMappings maps event behaviors to MITRE ATT&CK techniques and saves them to the database
 func (s *Storage) processAttackMappings(ctx context.Context, event models.Event) {
 	if s.mitreMapper == nil {
 		return
@@ -138,58 +153,57 @@ func (s *Storage) processAttackMappings(ctx context.Context, event models.Event)
 	mappings := s.mitreMapper.Map(event)
 	for _, m := range mappings {
 		if err := s.SaveAttackMapping(ctx, m); err != nil {
-			log.Printf("[STORAGE] Lỗi lưu AttackMapping (%s - %s): %v", m.TechniqueID, m.TechniqueName, err)
+			log.Printf("[STORAGE] Failed to save AttackMapping (%s - %s): %v", m.TechniqueID, m.TechniqueName, err)
 		} else {
-			log.Printf("[STORAGE] Đã lưu AttackMapping (%s: %s)", m.TechniqueID, m.TechniqueName)
+			log.Printf("[STORAGE] Saved AttackMapping (%s: %s)", m.TechniqueID, m.TechniqueName)
 		}
 	}
 }
 
-// Run lắng nghe sự kiện từ channel và thực hiện lưu trữ bất đồng bộ
+// Run listens for events from the channel and drains all buffered items until the channel closes
 func (s *Storage) Run(ctx context.Context, events <-chan models.Event) {
-	for {
-		select {
-		case <-ctx.Done():
-			log.Println("[STORAGE] Dừng storage worker theo context")
+	for event := range events {
+		if ctx.Err() != nil {
+			log.Println("[STORAGE] Stopping storage worker due to context cancellation")
 			return
-		case event, ok := <-events:
-			if !ok {
-				log.Println("[STORAGE] Event channel đã đóng, dừng storage worker")
-				return
-			}
-			if err := s.saveEvent(ctx, event); err != nil {
-				log.Printf("[STORAGE] Lỗi lưu event ID %s: %v", event.ID, err)
-			} else {
-				s.processIOCs(ctx, event)
-				s.processAttackMappings(ctx, event)
-			}
+		}
+		if err := s.saveEvent(ctx, event); err != nil {
+			log.Printf("[STORAGE] Failed to save event ID %s: %v", event.ID, err)
+		} else {
+			s.processIOCs(ctx, event)
+			s.processAttackMappings(ctx, event)
 		}
 	}
+	log.Println("[STORAGE] Event channel closed, stopping storage worker")
 }
 
-// saveEvent thực hiện insert một bản ghi sự kiện vào bảng events
+// saveEvent inserts a single event record into the events table
 func (s *Storage) saveEvent(ctx context.Context, event models.Event) error {
 	query := `
 		INSERT INTO events (
 			id, type, timestamp, source_ip, source_port, dest_port, protocol,
-			ssh_user, ssh_password, ssh_client_ver, ssh_commands,
-			http_method, http_path, http_user_agent, http_headers, http_body
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+			ssh_user, ssh_password, ssh_client_ver, ssh_commands, duration_ms,
+			http_method, http_path, http_user_agent, http_headers, http_body, http_status
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 	`
 	_, err := s.db.Exec(ctx, query,
 		event.ID, event.Type, event.Timestamp, event.SourceIP, event.SourcePort, event.DestPort, event.Protocol,
-		event.SSHUser, event.SSHPassword, event.SSHClientVer, event.SSHCommands,
-		event.HTTPMethod, event.HTTPPath, event.HTTPUserAgent, event.HTTPHeaders, event.HTTPBody,
+		event.SSHUser, event.SSHPassword, event.SSHClientVer, event.SSHCommands, event.DurationMs,
+		event.HTTPMethod, event.HTTPPath, event.HTTPUserAgent, event.HTTPHeaders, event.HTTPBody, event.HTTPStatus,
 	)
 	if err != nil {
-		return fmt.Errorf("lỗi thực thi INSERT events: %w", err)
+		return fmt.Errorf("failed to execute INSERT into events: %w", err)
 	}
-	log.Printf("[STORAGE] Đã lưu thành công event ID %s (type=%s, IP=%s)", event.ID, event.Type, event.SourceIP)
+	log.Printf("[STORAGE] Saved event ID %s (type=%s, IP=%s)", event.ID, event.Type, event.SourceIP)
 	return nil
 }
 
-// SaveIOC ghi nhận hoặc gộp trùng một chỉ báo xâm nhập vào bảng iocs theo (type, value)
+// SaveIOC inserts or merges a duplicate indicator of compromise in the iocs table by (type, value)
 func (s *Storage) SaveIOC(ctx context.Context, ioc models.IOC) error {
+	ioc.Value = sanitizeString(ioc.Value, 500)
+	if ioc.Value == "" {
+		return nil
+	}
 	query := `
 		INSERT INTO iocs (id, event_id, type, value, first_seen, last_seen, count)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -203,12 +217,12 @@ func (s *Storage) SaveIOC(ctx context.Context, ioc models.IOC) error {
 		ioc.ID, ioc.EventID, ioc.Type, ioc.Value, ioc.FirstSeen, ioc.LastSeen, ioc.Count,
 	)
 	if err != nil {
-		return fmt.Errorf("lỗi thực thi upsert iocs: %w", err)
+		return fmt.Errorf("failed to execute upsert into iocs: %w", err)
 	}
 	return nil
 }
 
-// SaveAttackMapping ghi nhận kết quả ánh xạ MITRE ATT&CK vào bảng attack_mappings
+// SaveAttackMapping saves a MITRE ATT&CK mapping record into the attack_mappings table
 func (s *Storage) SaveAttackMapping(ctx context.Context, m models.AttackMapping) error {
 	query := `
 		INSERT INTO attack_mappings (
@@ -219,16 +233,16 @@ func (s *Storage) SaveAttackMapping(ctx context.Context, m models.AttackMapping)
 		m.ID, m.EventID, m.TacticID, m.TacticName, m.TechniqueID, m.TechniqueName, m.Confidence, m.DetectedAt,
 	)
 	if err != nil {
-		return fmt.Errorf("lỗi thực thi INSERT attack_mappings: %w", err)
+		return fmt.Errorf("failed to execute INSERT into attack_mappings: %w", err)
 	}
 	return nil
 }
 
-// buildEventQuery hỗ trợ ráp câu lệnh SELECT động dựa trên bộ lọc
+// buildEventQuery dynamically constructs a SELECT query based on the provided filter
 func buildEventQuery(filter EventFilter) (string, []any) {
 	q := `SELECT id, type, timestamp, source_ip, source_port, dest_port, protocol,
-		COALESCE(ssh_user, ''), COALESCE(ssh_password, ''), COALESCE(ssh_client_ver, ''), COALESCE(ssh_commands, ''),
-		COALESCE(http_method, ''), COALESCE(http_path, ''), COALESCE(http_user_agent, ''), COALESCE(http_headers, ''), COALESCE(http_body, '')
+		COALESCE(ssh_user, ''), COALESCE(ssh_password, ''), COALESCE(ssh_client_ver, ''), COALESCE(ssh_commands, ''), COALESCE(duration_ms, 0),
+		COALESCE(http_method, ''), COALESCE(http_path, ''), COALESCE(http_user_agent, ''), COALESCE(http_headers, ''), COALESCE(http_body, ''), COALESCE(http_status, 0)
 		FROM events WHERE 1=1`
 	var args []any
 	idx := 1
@@ -261,12 +275,12 @@ func buildEventQuery(filter EventFilter) (string, []any) {
 	return q, args
 }
 
-// QueryEvents truy vấn danh sách sự kiện theo bộ lọc
+// QueryEvents queries the list of events matching the filter
 func (s *Storage) QueryEvents(ctx context.Context, filter EventFilter) ([]models.Event, error) {
 	query, args := buildEventQuery(filter)
 	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("lỗi truy vấn events: %w", err)
+		return nil, fmt.Errorf("failed to query events: %w", err)
 	}
 	defer rows.Close()
 
@@ -275,23 +289,26 @@ func (s *Storage) QueryEvents(ctx context.Context, filter EventFilter) ([]models
 		var e models.Event
 		err := rows.Scan(
 			&e.ID, &e.Type, &e.Timestamp, &e.SourceIP, &e.SourcePort, &e.DestPort, &e.Protocol,
-			&e.SSHUser, &e.SSHPassword, &e.SSHClientVer, &e.SSHCommands,
-			&e.HTTPMethod, &e.HTTPPath, &e.HTTPUserAgent, &e.HTTPHeaders, &e.HTTPBody,
+			&e.SSHUser, &e.SSHPassword, &e.SSHClientVer, &e.SSHCommands, &e.DurationMs,
+			&e.HTTPMethod, &e.HTTPPath, &e.HTTPUserAgent, &e.HTTPHeaders, &e.HTTPBody, &e.HTTPStatus,
 		)
 		if err != nil {
-			return nil, fmt.Errorf("lỗi scan dòng event: %w", err)
+			return nil, fmt.Errorf("failed to scan event row: %w", err)
 		}
 		events = append(events, e)
 	}
 	return events, rows.Err()
 }
 
-// QueryIOCs lấy danh sách toàn bộ IOC được sắp xếp theo số lần xuất hiện giảm dần
-func (s *Storage) QueryIOCs(ctx context.Context) ([]models.IOC, error) {
-	query := `SELECT id, event_id, type, value, first_seen, last_seen, count FROM iocs ORDER BY count DESC, last_seen DESC`
-	rows, err := s.db.Query(ctx, query)
+// QueryIOCs retrieves IOCs ordered by occurrence count descending with a bounded limit
+func (s *Storage) QueryIOCs(ctx context.Context, limit int) ([]models.IOC, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
+	query := `SELECT id, event_id, type, value, first_seen, last_seen, count FROM iocs ORDER BY count DESC, last_seen DESC LIMIT $1`
+	rows, err := s.db.Query(ctx, query, limit)
 	if err != nil {
-		return nil, fmt.Errorf("lỗi truy vấn iocs: %w", err)
+		return nil, fmt.Errorf("failed to query iocs: %w", err)
 	}
 	defer rows.Close()
 
@@ -299,20 +316,23 @@ func (s *Storage) QueryIOCs(ctx context.Context) ([]models.IOC, error) {
 	for rows.Next() {
 		var item models.IOC
 		if err := rows.Scan(&item.ID, &item.EventID, &item.Type, &item.Value, &item.FirstSeen, &item.LastSeen, &item.Count); err != nil {
-			return nil, fmt.Errorf("lỗi scan ioc: %w", err)
+			return nil, fmt.Errorf("failed to scan ioc row: %w", err)
 		}
 		iocs = append(iocs, item)
 	}
 	return iocs, rows.Err()
 }
 
-// QueryAttackMappings lấy danh sách ánh xạ ATT&CK theo thời gian phát hiện mới nhất
-func (s *Storage) QueryAttackMappings(ctx context.Context) ([]models.AttackMapping, error) {
+// QueryAttackMappings retrieves ATT&CK mappings ordered by most recent detection time with a bounded limit
+func (s *Storage) QueryAttackMappings(ctx context.Context, limit int) ([]models.AttackMapping, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 200
+	}
 	query := `SELECT id, event_id, tactic_id, tactic_name, technique_id, technique_name, confidence, detected_at
-		FROM attack_mappings ORDER BY detected_at DESC`
-	rows, err := s.db.Query(ctx, query)
+		FROM attack_mappings ORDER BY detected_at DESC LIMIT $1`
+	rows, err := s.db.Query(ctx, query, limit)
 	if err != nil {
-		return nil, fmt.Errorf("lỗi truy vấn attack_mappings: %w", err)
+		return nil, fmt.Errorf("failed to query attack_mappings: %w", err)
 	}
 	defer rows.Close()
 
@@ -320,14 +340,14 @@ func (s *Storage) QueryAttackMappings(ctx context.Context) ([]models.AttackMappi
 	for rows.Next() {
 		var m models.AttackMapping
 		if err := rows.Scan(&m.ID, &m.EventID, &m.TacticID, &m.TacticName, &m.TechniqueID, &m.TechniqueName, &m.Confidence, &m.DetectedAt); err != nil {
-			return nil, fmt.Errorf("lỗi scan attack_mapping: %w", err)
+			return nil, fmt.Errorf("failed to scan attack_mapping row: %w", err)
 		}
 		mappings = append(mappings, m)
 	}
 	return mappings, rows.Err()
 }
 
-// Stats đại diện cho tổng hợp số liệu thống kê của toàn bộ hệ thống
+// Stats represents aggregated statistics across the entire system
 type Stats struct {
 	TotalEvents         int         `json:"total_events"`
 	TotalSSHEvents      int         `json:"total_ssh_events"`
@@ -339,26 +359,26 @@ type Stats struct {
 	TopTechniques       []TechCount `json:"top_techniques"`
 }
 
-// IPCount thống kê số lượng tấn công theo địa chỉ IP nguồn
+// IPCount represents attack counts grouped by source IP address
 type IPCount struct {
 	IP    string `json:"ip"`
 	Count int    `json:"count"`
 }
 
-// HourCount thống kê số lượng sự kiện theo từng giờ
+// HourCount represents event counts grouped by hour
 type HourCount struct {
 	Hour  time.Time `json:"hour"`
 	Count int       `json:"count"`
 }
 
-// TechCount thống kê tần suất xuất hiện của kỹ thuật MITRE ATT&CK
+// TechCount represents occurrence frequency of a MITRE ATT&CK technique
 type TechCount struct {
 	TechniqueID   string `json:"technique_id"`
 	TechniqueName string `json:"technique_name"`
 	Count         int    `json:"count"`
 }
 
-// queryTopIPs truy vấn top 10 IP nguồn xuất hiện nhiều nhất
+// queryTopIPs queries the top 10 most frequent source IP addresses
 func (s *Storage) queryTopIPs(ctx context.Context) []IPCount {
 	top := make([]IPCount, 0)
 	rows, err := s.db.Query(ctx, "SELECT source_ip, COUNT(*) as cnt FROM events GROUP BY source_ip ORDER BY cnt DESC LIMIT 10")
@@ -375,7 +395,7 @@ func (s *Storage) queryTopIPs(ctx context.Context) []IPCount {
 	return top
 }
 
-// queryEventsPerHour truy vấn số lượng sự kiện phát sinh theo từng giờ trong 24h gần nhất
+// queryEventsPerHour queries hourly event counts for the last 24 hours
 func (s *Storage) queryEventsPerHour(ctx context.Context) []HourCount {
 	hours := make([]HourCount, 0)
 	rows, err := s.db.Query(ctx, "SELECT date_trunc('hour', timestamp) as hour, COUNT(*) FROM events GROUP BY hour ORDER BY hour DESC LIMIT 24")
@@ -392,7 +412,7 @@ func (s *Storage) queryEventsPerHour(ctx context.Context) []HourCount {
 	return hours
 }
 
-// queryTopTechniques truy vấn top 10 kỹ thuật tấn công ATT&CK được ghi nhận nhiều nhất
+// queryTopTechniques queries the top 10 most frequently recorded ATT&CK techniques
 func (s *Storage) queryTopTechniques(ctx context.Context) []TechCount {
 	techs := make([]TechCount, 0)
 	rows, err := s.db.Query(ctx, "SELECT technique_id, technique_name, COUNT(*) as cnt FROM attack_mappings GROUP BY technique_id, technique_name ORDER BY cnt DESC LIMIT 10")
@@ -409,7 +429,7 @@ func (s *Storage) queryTopTechniques(ctx context.Context) []TechCount {
 	return techs
 }
 
-// QueryStats tổng hợp toàn bộ các chỉ số thống kê phục vụ dashboard
+// QueryStats aggregates all statistical metrics for the dashboard
 func (s *Storage) QueryStats(ctx context.Context) (Stats, error) {
 	stats := Stats{
 		TopSourceIPs:  s.queryTopIPs(ctx),

@@ -18,7 +18,7 @@ import (
 	"honeypot-network/internal/sshpot"
 )
 
-// ensureHostKey kiểm tra file host key, nếu chưa có sẽ tự động tạo mới RSA 2048-bit
+// ensureHostKey checks the host key file and automatically generates a new 2048-bit RSA key if missing
 func ensureHostKey(path string) error {
 	if _, err := os.Stat(path); err == nil {
 		return nil
@@ -27,18 +27,18 @@ func ensureHostKey(path string) error {
 	dir := filepath.Dir(path)
 	if dir != "" && dir != "." {
 		if err := os.MkdirAll(dir, 0700); err != nil {
-			return fmt.Errorf("lỗi tạo thư mục %s: %w", dir, err)
+			return fmt.Errorf("failed to create directory %s: %w", dir, err)
 		}
 	}
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
-		return fmt.Errorf("lỗi sinh RSA key: %w", err)
+		return fmt.Errorf("failed to generate RSA key: %w", err)
 	}
 
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
-		return fmt.Errorf("lỗi tạo file key: %w", err)
+		return fmt.Errorf("failed to create key file: %w", err)
 	}
 	defer f.Close()
 
@@ -47,28 +47,31 @@ func ensureHostKey(path string) error {
 		Bytes: x509.MarshalPKCS1PrivateKey(key),
 	}
 	if err := pem.Encode(f, pemBlock); err != nil {
-		return fmt.Errorf("lỗi ghi pem: %w", err)
+		return fmt.Errorf("failed to write PEM: %w", err)
 	}
-	log.Printf("[SSH] Đã tự động tạo host key mới tại %s", path)
+	log.Printf("[SSH] Automatically generated new host key at %s", path)
 	return nil
 }
 
-// main khởi động dịch vụ SSH honeypot mô phỏng
+// main starts the simulated SSH honeypot service
 func main() {
 	cfg := config.Load()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
 	if err := ensureHostKey(cfg.SSHHostKeyPath); err != nil {
-		log.Fatalf("[SSH] Lỗi chuẩn bị host key tại %s: %v", cfg.SSHHostKeyPath, err)
+		log.Fatalf("[SSH] Failed to prepare host key at %s: %v", cfg.SSHHostKeyPath, err)
 	}
 
-	server, err := sshpot.NewSSHServer(cfg.SSHListenAddr, cfg.SSHHostKeyPath, cfg.BackendAPIURL)
+	server, err := sshpot.NewSSHServer(cfg.SSHListenAddr, cfg.SSHHostKeyPath, cfg.BackendAPIURL, sshpot.ServerOptions{
+		DestPort: cfg.SSHExposedPort,
+		APIKey:   cfg.APIKey,
+	})
 	if err != nil {
-		log.Fatalf("[SSH] Lỗi khởi tạo SSH server: %v", err)
+		log.Fatalf("[SSH] Failed to initialize SSH server: %v", err)
 	}
 
 	if err := server.Start(ctx); err != nil {
-		log.Fatalf("[SSH] Lỗi vận hành SSH server: %v", err)
+		log.Fatalf("[SSH] SSH server runtime error: %v", err)
 	}
 }

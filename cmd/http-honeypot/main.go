@@ -12,7 +12,7 @@ import (
 	"honeypot-network/internal/httppot"
 )
 
-// resolveTemplateDir xác định đường dẫn thư mục templates trong container hoặc môi trường local
+// resolveTemplateDir determines the templates directory path in a container or local environment
 func resolveTemplateDir() string {
 	candidates := []string{
 		"/app/internal/httppot/templates",
@@ -27,19 +27,22 @@ func resolveTemplateDir() string {
 	return "internal/httppot/templates"
 }
 
-// main khởi động dịch vụ HTTP honeypot mô phỏng ứng dụng web có lỗ hổng
+// main starts the HTTP honeypot service simulating a vulnerable web application
 func main() {
 	cfg := config.Load()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
 	tmplDir := resolveTemplateDir()
-	server, err := httppot.NewHTTPServer(cfg.HTTPListenAddr, cfg.BackendAPIURL, tmplDir)
+	server, err := httppot.NewHTTPServer(cfg.HTTPListenAddr, cfg.BackendAPIURL, tmplDir, httppot.ServerOptions{
+		DestPort: cfg.HTTPExposedPort,
+		APIKey:   cfg.APIKey,
+	})
 	if err != nil {
-		log.Fatalf("[HTTP] Lỗi khởi tạo HTTP honeypot: %v", err)
+		log.Fatalf("[HTTP] Failed to initialize HTTP honeypot: %v", err)
 	}
 
 	if err := server.Start(ctx); err != nil {
-		log.Fatalf("[HTTP] Lỗi vận hành HTTP honeypot: %v", err)
+		log.Fatalf("[HTTP] HTTP honeypot runtime error: %v", err)
 	}
 }

@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="vi">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Honeypot Network &mdash; Dashboard</title>
-    <!-- Load Chart.js 4.x từ CDN -->
+    <!-- Load Chart.js 4.x from CDN -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
     <style>
         :root {
@@ -128,7 +128,7 @@
     <nav class="navbar">
         <a href="/" class="navbar-brand">🛡️ Honeypot Network</a>
         <ul class="nav-links">
-            <li><a href="/" class="{{if eq .Active "index"}}active{{end}}">Tổng quan</a></li>
+            <li><a href="/" class="{{if eq .Active "index"}}active{{end}}">Overview</a></li>
             <li><a href="/events" class="{{if eq .Active "events"}}active{{end}}">Events</a></li>
             <li><a href="/iocs" class="{{if eq .Active "iocs"}}active{{end}}">IOCs</a></li>
             <li><a href="/attacks" class="{{if eq .Active "attacks"}}active{{end}}">ATT&CK</a></li>
@@ -138,7 +138,7 @@
         {{template "content" .}}
     </main>
     <footer class="footer">
-        Honeypot Network Dashboard &mdash; Triển Khai Honeypot Đa Dịch Vụ và Phân Tích Hành Vi Tấn Công
+        Honeypot Network Dashboard &mdash; Multi-Service Honeypot Deployment and Attack Behavior Analysis
     </footer>
 </body>
 </html>

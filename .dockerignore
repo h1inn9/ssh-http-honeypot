@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.*
+SSH_Keys_to_Honeypot/
+hostkey
+*.key
+*.pem
+docs/
+scripts/
+*.md
+*.png
+*.csv
+*.exe
+*.out
+bin/

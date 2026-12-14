@@ -5,6 +5,7 @@ hostkey
 *.pem
 .env
 .env.*
+!.env.example
 
 # Personal notes,
 my_writing.md
@@ -18,10 +19,6 @@ docs/
 *.csv
 bin/
 
-# Python (scripts/ml)
-__pycache__/
-*.pyc
-.venv/
 
 # IDE & OS
 .vscode/

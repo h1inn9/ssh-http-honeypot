@@ -1,6 +1,6 @@
 {{define "content"}}
 <div class="card">
-    <div class="card-header">📊 Thống Kê Tần Suất Kỹ Thuật MITRE ATT&CK</div>
+    <div class="card-header">📊 MITRE ATT&CK Technique Frequency Statistics</div>
     <div style="position: relative; height: 260px; width: 100%;">
         <canvas id="chart-top-techniques"></canvas>
     </div>
@@ -8,7 +8,7 @@
 
 <div class="card">
     <div class="card-header">
-        <span>⚔️ Nhật Ký Phân Loại Hành Vi Tấn Công (MITRE ATT&CK)</span>
+        <span>⚔️ Attack Behavior Classification Log (MITRE ATT&CK)</span>
         <span id="attacks-count-badge" class="badge badge-ssh">0 Mappings</span>
     </div>
     <div style="overflow-x: auto;">
@@ -17,13 +17,13 @@
                 <tr>
                     <th>Tactic</th>
                     <th>Technique ID</th>
-                    <th>Tên Kỹ Thuật</th>
-                    <th>Mức Tin Cậy</th>
-                    <th>Thời Điểm Phát Hiện</th>
+                    <th>Technique Name</th>
+                    <th>Confidence</th>
+                    <th>Detected At</th>
                 </tr>
             </thead>
             <tbody id="attacks-table-body">
-                <tr><td colspan="5" style="text-align: center; color: var(--text-muted);">Đang tải dữ liệu phân loại ATT&CK...</td></tr>
+                <tr><td colspan="5" style="text-align: center; color: var(--text-muted);">Loading ATT&CK classification data...</td></tr>
             </tbody>
         </table>
     </div>
@@ -33,33 +33,34 @@
 async function loadAttacks() {
     const tbody = document.getElementById("attacks-table-body");
     try {
-        // Nạp danh sách mappings
+        // Load mappings list
         const res = await fetch("/api/attacks");
-        if (!res.ok) throw new Error("Lỗi nạp danh sách ATT&CK mappings");
+        if (!res.ok) throw new Error("Failed to load ATT&CK mappings list");
         const attacks = await res.json();
 
         document.getElementById("attacks-count-badge").textContent = `${attacks.length} Mappings`;
 
         if (!attacks || attacks.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-muted);">Chưa ghi nhận hành vi khớp MITRE ATT&CK nào.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="5" style="text-align: center; color: var(--text-muted);">No behaviors matching MITRE ATT&CK recorded yet.</td></tr>';
         } else {
             tbody.innerHTML = attacks.map(a => {
-                const timeStr = new Date(a.detected_at).toLocaleString("vi-VN");
+                const timeStr = escapeHtml(new Date(a.detected_at).toLocaleString("en-US"));
                 const confClass = a.confidence === "high" ? "badge-high" : (a.confidence === "medium" ? "badge-medium" : "badge-low");
+                const confLabel = escapeHtml(String(a.confidence || "").toUpperCase());
 
                 return `
                     <tr>
                         <td><b>${escapeHtml(a.tactic_name)}</b> <span style="font-size: 0.8rem; color: var(--text-muted);">(${escapeHtml(a.tactic_id)})</span></td>
                         <td><code>${escapeHtml(a.technique_id)}</code></td>
                         <td>${escapeHtml(a.technique_name)}</td>
-                        <td><span class="badge ${confClass}">${a.confidence.toUpperCase()}</span></td>
+                        <td><span class="badge ${confClass}">${confLabel}</span></td>
                         <td>${timeStr}</td>
                     </tr>
                 `;
             }).join("");
         }
 
-        // Nạp thống kê vẽ Horizontal Bar Chart
+        // Load stats for Horizontal Bar Chart
         const statsRes = await fetch("/api/stats");
         if (statsRes.ok) {
             const stats = await statsRes.json();
@@ -69,9 +70,9 @@ async function loadAttacks() {
             new Chart(document.getElementById("chart-top-techniques"), {
                 type: "bar",
                 data: {
-                    labels: techLabels.length ? techLabels : ["Chưa có dữ liệu"],
+                    labels: techLabels.length ? techLabels : ["No data yet"],
                     datasets: [{
-                        label: "Số lần phát hiện",
+                        label: "Detection Count",
                         data: techCounts.length ? techCounts : [0],
                         backgroundColor: "#ef4444"
                     }]
@@ -86,13 +87,18 @@ async function loadAttacks() {
         }
 
     } catch (err) {
-        tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--danger);">Lỗi tải dữ liệu: ${err.message}</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--danger);">Failed to load data: ${escapeHtml(err.message)}</td></tr>`;
     }
 }
 
 function escapeHtml(str) {
-    if (!str) return "";
-    return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    if (str === null || str === undefined) return "";
+    return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
 }
 
 document.addEventListener("DOMContentLoaded", loadAttacks);

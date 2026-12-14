@@ -1,14 +1,14 @@
-# Honeypot Network — Hệ Thống Honeypot Đa Dịch Vụ & Phân Tích Hành Vi Tấn Công
+# Honeypot Network — Multi-Service Honeypot & Attack Behavior Analysis System
 
-Hệ thống Honeypot mạng phân tán tích hợp đa dịch vụ (SSH Honeypot & HTTP Honeypot), tự động thu thập nhật ký truy cập bất thường theo thời gian thực, chuẩn hóa dữ liệu, trích xuất chỉ số xâm phạm (IOC - Indicators of Compromise), tự động ánh xạ ma trận kỹ thuật tấn công **MITRE ATT&CK**, và trực quan hóa toàn diện trên giao diện Web Dashboard.
+A multi-service honeypot network (SSH + HTTP) built with Go that captures attacker traffic in real time, normalizes events through a buffered Go channel pipeline, extracts Indicators of Compromise (IOCs), maps behaviors to **MITRE ATT&CK**, and visualizes results on a Web Dashboard (Go `html/template` + Chart.js).
 
 ---
 
-## 1. Kiến Trúc Hệ Thống
+## 1. System Architecture
 
 ```
                     +---------------------------+
-                    |       KẺ TẤN CÔNG         |
+                    |         ATTACKER          |
                     +-------------+-------------+
                                   |
                +------------------+------------------+
@@ -16,18 +16,18 @@ Hệ thống Honeypot mạng phân tán tích hợp đa dịch vụ (SSH Honeypo
                v                                     v
     +----------------------+              +----------------------+
     |     SSH Honeypot     |              |    HTTP Honeypot     |
-    |     (Port 2222)      |              |     (Port 8080)      |
+    |  (Host :2222 -> 2222)|              | (Host :4488 -> 8080) |
     |   Fake Ubuntu Shell  |              |   Fake WordPress     |
     +----------+-----------+              +----------+-----------+
                |                                     |
                +------------------+------------------+
-                                  | HTTP POST /api/events
+                                  | HTTP POST /api/events (X-API-Key)
                                   v
                     +---------------------------+
                     |      Backend Pipeline     |
-                    |        (Port 9090)        |
+                    |   (127.0.0.1:9090 -> 9090)|
                     |   - Ingestion (Buffer)    |
-                    |   - Normalizer            |
+                    |   - Normalizer & Sanitize |
                     |   - IOC Extractor         |
                     |   - MITRE ATT&CK Mapper   |
                     +-------------+-------------+
@@ -35,7 +35,7 @@ Hệ thống Honeypot mạng phân tán tích hợp đa dịch vụ (SSH Honeypo
                                   v
                     +---------------------------+
                     |    PostgreSQL Database    |
-                    |        (Port 5432)        |
+                    |  (Internal :5432 only)    |
                     |   - events                |
                     |   - iocs                  |
                     |   - attack_mappings       |
@@ -44,194 +44,141 @@ Hệ thống Honeypot mạng phân tán tích hợp đa dịch vụ (SSH Honeypo
                                   | Query data
                     +-------------+-------------+
                     |   Web Dashboard & API     |
-                    |        (Port 9090)        |
-                    |   Chart.js / Go Templates|
+                    |     (127.0.0.1:9090)      |
+                    |   Chart.js / Go Templates |
                     +---------------------------+
 ```
 
-### Các thành phần chính:
-1. **SSH Honeypot (`:2222`)**: Sử dụng thư viện `golang.org/x/crypto/ssh`, mô phỏng dịch vụ SSH Ubuntu, chấp nhận mọi mật khẩu và cung cấp shell tương tác giả lập (`whoami`, `id`, `uname`, `ls`, `cat /etc/passwd`, v.v.). Đảm bảo **an toàn tuyệt đối** do không gọi bất kỳ lệnh hệ thống thật nào.
-2. **HTTP Honeypot (`:8080`)**: Mô phỏng website WordPress với các trang quản trị (`/wp-login.php`, `/wp-admin/`, `/admin`). Ghi nhận 100% request (kể cả lỗi 404, dò quét thư mục, SQL Injection, Path Traversal, XSS, Command Injection).
-3. **Backend & Processing Pipeline (`:9090`)**:
-   - **Ingestion & Normalizer**: Tiếp nhận sự kiện qua kênh Go channel bất đồng bộ, chuẩn hóa trường dữ liệu và làm sạch nội dung.
-   - **IOC Extractor**: Tự động nhận diện và bóc tách IP kẻ tấn công, thông tin đăng nhập (credential), chuỗi tấn công (payload) và User-Agent khả nghi.
-   - **MITRE ATT&CK Mapper**: Nhận diện hành vi và ánh xạ tới 11 kỹ thuật tấn công tiêu chuẩn (T1110.001, T1190, T1059.004, T1082, T1083, v.v.).
-4. **PostgreSQL Database (`:5432`)**: Lưu trữ sự kiện, IOC và Attack Mapping có quan hệ ràng buộc và index tối ưu truy vấn thời gian.
-5. **Dashboard & REST API (`:9090`)**: Giao diện trực quan hóa dữ liệu sử dụng Go `html/template` và Chart.js 4.x.
+### Core Components:
+1. **SSH Honeypot (`SSH_PORT`, default `:2222`)**: Built with `golang.org/x/crypto/ssh`, emulates an OpenSSH Ubuntu 22.04 server (`ubuntu-srv-01`), logs both `password` and `keyboard-interactive` attempts plus pre-auth probes, records session `duration_ms`, enforces concurrency/timeout/buffer caps, and provides a simulated shell (`whoami`, `id`, `uname`, `ps`, `ifconfig`, `cat /etc/passwd`, `wget`, `curl`, etc.) without ever calling `os/exec`.
+2. **HTTP Honeypot (`HTTP_PORT`, default `:4488` local / `:80` VPS -> container `:8080`)**: Emulates a WordPress site with login/admin panels (`/login`, `/wp-login.php`, `/admin`, `/wp-admin`, `/phpmyadmin`, `/.env`, `/config.php`). Logs 100% of requests asynchronously (including `http_status`) without stalling on backend latency.
+3. **Backend & Processing Pipeline (`127.0.0.1:9090`)**:
+   - **Ingestion & Normalizer**: Accepts authenticated `POST /api/events` (`X-API-Key`), strips NUL/invalid UTF-8 bytes, bounds lengths, pushes into a buffered Go channel (`1000`), and drains buffered events gracefully on shutdown.
+   - **IOC Extractor**: Extracts normalized IP, `user:pass` credentials, malicious payloads (SQLi, XSS, Path Traversal, Command Injection), and scanner User-Agents with UTF-8-safe 500-byte truncation and DB upsert deduplication.
+   - **MITRE ATT&CK Mapper**: Evaluates 11 rules across 8 distinct techniques (`T1110.001`, `T1059.004`, `T1087.001`, `T1082`, `T1105`, `T1190`, `T1083`, `T1595.002`) with URL-decode normalization and per-event technique deduplication.
+4. **PostgreSQL Database (`honeypot-net` internal only)**: Stores `events`, `iocs`, and `attack_mappings` with no host port published by default.
+5. **Dashboard & REST API (`127.0.0.1:9090`)**: Bound to loopback by default (accessed on VPS via SSH tunnel), built with Go `html/template`, XSS-escaped DOM rendering, security headers, and Chart.js 4.x.
 
 ---
 
-## 2. Yêu Cầu Môi Trường
+## 2. Prerequisites
 
-- **Docker** & **Docker Compose** (phiên bản khuyến nghị: Docker Engine 24+, Compose v2).
-- **Go** (tùy chọn, phiên bản 1.22+ trở lên nếu muốn biên dịch trực tiếp trên máy trạm).
+- **Docker** & **Docker Compose v2**
+- **Go 1.26+** (for unit/integration tests, automated pentest CLI, and EDA reporting)
 
 ---
 
-## 3. Cài Đặt và Khởi Động
+## 3. Setup and Startup
 
-### Khởi động toàn bộ dịch vụ qua Docker Compose:
+### Configure environment and launch all 4 containers:
 
 ```bash
-# Clone hoặc tải repository về máy
-cd Project1
+cp .env.example .env
+# Edit .env to set strong DB_PASSWORD, API_KEY, and target SSH_PORT / HTTP_PORT
 
-# Biên dịch và khởi chạy 4 containers nền
 docker compose up -d --build
-```
-
-### Kiểm tra trạng thái hoạt động:
-
-```bash
 docker compose ps
 ```
 
-Các cổng truy cập mặc định:
-- **Web Dashboard**: [http://localhost:9090](http://localhost:9090)
-- **HTTP Honeypot**: [http://localhost:8080](http://localhost:8080)
+Default local access ports:
+- **Web Dashboard**: [http://127.0.0.1:9090](http://127.0.0.1:9090)
+- **HTTP Honeypot**: [http://localhost:4488](http://localhost:4488)
 - **SSH Honeypot**: `localhost:2222`
-- **PostgreSQL**: `localhost:5432` (user: `honeypot`, db: `honeypot_db`)
+- **PostgreSQL**: internal Docker network only (`docker exec -it honeypot-postgres psql -U honeypot -d honeypot_db`)
 
 ---
 
-## 4. Hướng Dẫn Kiểm Thử
+## 4. Testing & Automated Pentest
 
-### Cách 1: Chạy kịch bản tự động
-
+### Unit & Integration Tests (with Race Detector & Coverage):
 ```bash
-bash scripts/test_attacks.sh
+go test -race -cover ./...
 ```
 
-Kịch bản kiểm thử sẽ tự động thực hiện:
-- Dò quét mật khẩu đăng nhập SSH / HTTP Brute Force
-- Tấn công SQL Injection (`' OR '1'='1`, `UNION SELECT`)
-- Khai thác Directory Traversal (`/../../../../etc/passwd`)
-- Thử nghiệm Command Injection (`cmd=;cat /etc/passwd`)
-- Rà quét đường dẫn nhạy cảm (`/.env`, `/phpmyadmin`, `/config.php`)
-- Tấn công Cross-Site Scripting (XSS)
-
-### Cách 2: Kiểm thử thủ công
-
-#### Đăng nhập thử vào SSH Honeypot:
+### Automated Pentest CLI (against running Docker Compose stack):
 ```bash
-ssh -p 2222 root@localhost
-# Nhập mật khẩu bất kỳ (ví dụ: password123)
-# Thử các lệnh giả lập: whoami, id, uname -a, cat /etc/passwd, exit
+go run ./scripts/pentest -ssh 127.0.0.1:2222 -http http://127.0.0.1:4488 -backend http://127.0.0.1:9090 -api-key "<API_KEY>"
 ```
 
-#### Gửi payload HTTP:
-```bash
-# Thử khai thác Path Traversal
-curl.exe "http://localhost:8080/../../../../etc/passwd"
+The pentest CLI executes and asserts **PASS/FAIL** for:
+- **Functional Suite (6 attack groups):** SSH brute-force (`password`, `keyboard-interactive`, auth-only), SSH post-exploitation (`exec` & interactive shell), HTTP recon (`/.env`, `/phpmyadmin`, `/admin`, scanner UA), HTTP login brute-force, HTTP injection (SQLi, XSS, CmdInj), and HTTP path traversal — verifying DB/API events, all 4 IOC types, and all 8 MITRE ATT&CK techniques.
+- **Hardening & Resilience Suite:** `X-API-Key` enforcement (`401`), JSON error escaping (`400`), security headers, oversized + `\x00` payload resilience, SSH connection flood (60 sockets) + recovery, and Slowloris `ReadHeaderTimeout`.
 
-# Thử SQL Injection
-curl.exe -X POST "http://localhost:8080/wp-login.php" -d "username=admin&password=' OR '1'='1"
-```
+*(Quick curl/ssh smoke script is also available at `bash scripts/test_attacks.sh`.)*
 
 ---
 
-## 5. Danh Mục API Endpoints
+## 5. API Endpoints
 
-| Phương thức | Đường dẫn | Chức năng | Định dạng trả về |
-|---|---|---|---|
-| `GET` | `/` | Giao diện tổng quan Dashboard | HTML |
-| `GET` | `/events` | Giao diện danh sách sự kiện | HTML |
-| `GET` | `/iocs` | Giao diện danh mục chỉ số xâm phạm (IOC) | HTML |
-| `GET` | `/attacks` | Giao diện ma trận MITRE ATT&CK | HTML |
-| `POST` | `/api/events` | API Honeypot đẩy sự kiện về backend | JSON (`{"id":"...","status":"ok"}`) |
-| `GET` | `/api/events` | Truy vấn sự kiện (hỗ trợ filter: `type`, `source_ip`, `limit`) | JSON mảng Event |
-| `GET` | `/api/iocs` | Truy vấn danh sách chỉ báo IOC đã trích xuất | JSON mảng IOC |
-| `GET` | `/api/attacks` | Truy vấn danh sách ánh xạ kỹ thuật MITRE ATT&CK | JSON mảng AttackMapping |
-| `GET` | `/api/stats` | Thống kê số lượng, Top IP, Top kỹ thuật cho biểu đồ | JSON Stats |
-
----
-
-## 6. Ma Trận Ánh Xạ MITRE ATT&CK
-
-Hệ thống tích hợp bộ quy tắc phân tích tự động nhận diện các kỹ thuật tấn công sau:
-
-| Mã Kỹ Thuật | Tên Kỹ Thuật (Technique) | Chiến Thuật (Tactic) | Dấu Hiệu Nhận Biết |
-|---|---|---|---|
-| **T1110.001** | Password Guessing | Credential Access (TA0006) | Thử đăng nhập SSH hoặc HTTP login |
-| **T1190** | Exploit Public-Facing App | Initial Access (TA0001) | Payload chứa dấu hiệu SQLi, RCE, traversal |
-| **T1059.004** | Unix Shell | Execution (TA0002) | Mọi session SSH có thực thi lệnh |
-| **T1082** | System Information Discovery | Discovery (TA0007) | Lệnh `uname`, `hostname` hoặc thăm dò file hệ thống |
-| **T1033** | System Owner/User Discovery | Discovery (TA0007) | Lệnh `whoami`, `id` |
-| **T1083** | File and Directory Discovery | Discovery (TA0007) | Lệnh `ls`, `pwd` hoặc đọc `/etc/passwd` |
-| **T1595.002** | Vulnerability Scanning | Reconnaissance (TA0043) | User-Agent chứa `sqlmap`, `nikto`, `nmap` |
-| **T1059.007** | JavaScript | Execution (TA0002) | Payload chứa thẻ `<script>` hoặc mã XSS |
-| **T1005** | Data from Local System | Collection (TA0009) | Lệnh `cat /etc/passwd` |
-| **T1078** | Valid Accounts | Initial Access (TA0001) | Đăng nhập SSH bằng các tài khoản chuẩn |
-| **T1105** | Ingress Tool Transfer | Command and Control (TA0011) | Lệnh tải file `curl`, `wget` |
+| Method | Path | Description | Auth / Params | Response Format |
+|---|---|---|---|---|
+| `GET` | `/` | Dashboard overview UI | Loopback / SSH tunnel | HTML |
+| `GET` | `/events` | Events list UI | Loopback / SSH tunnel | HTML |
+| `GET` | `/iocs` | Indicators of Compromise (IOC) UI | Loopback / SSH tunnel | HTML |
+| `GET` | `/attacks` | MITRE ATT&CK matrix UI | Loopback / SSH tunnel | HTML |
+| `POST` | `/api/events` | Push event to pipeline | `X-API-Key` header (when `API_KEY` set) | JSON (`{"id":"...","status":"ok"}`) |
+| `GET` | `/api/events` | Query events | `type`, `source_ip`, `from`, `to`, `limit` (1–1000) | JSON array of `Event` |
+| `GET` | `/api/iocs` | Query extracted IOCs | `limit` (default 200, max 1000) | JSON array of `IOC` |
+| `GET` | `/api/attacks` | Query MITRE ATT&CK mappings | `limit` (default 200, max 1000) | JSON array of `AttackMapping` |
+| `GET` | `/api/stats` | Aggregated metrics for charts | — | JSON `Stats` |
 
 ---
 
-## 7. Cấu Trúc Thư Mục
+## 6. MITRE ATT&CK Mapping Matrix (11 Rules)
+
+| # | Service | Tactic | Technique ID | Technique Name | Detection Signal |
+|---|---|---|---|---|---|
+| 1 | SSH | Credential Access (`TA0006`) | **T1110.001** | Brute Force: Password Guessing | `ssh_user != ""` and `ssh_password != ""` |
+| 2 | SSH | Execution (`TA0002`) | **T1059.004** | Unix Shell | Non-empty `ssh_commands` (`shell` or `exec`) |
+| 3 | SSH | Discovery (`TA0007`) | **T1087.001** | Account Discovery: Local Account | Commands referencing `/etc/passwd`, `/etc/shadow`, `/etc/group`, `/home/` |
+| 4 | SSH | Discovery (`TA0007`) | **T1082** | System Information Discovery | Word-boundary match for `uname`, `whoami`, `id`, `hostname`, `uptime`, `nproc`, `ifconfig`, `ps`, `ip a`, `/etc/os-release` |
+| 5 | SSH | Command and Control (`TA0011`) | **T1105** | Ingress Tool Transfer | Word-boundary match for `wget`, `curl`, `tftp`, `scp`, `fetch` |
+| 6 | HTTP | Credential Access (`TA0006`) | **T1110.001** | Brute Force: Password Guessing | `POST` to path containing `login` or `wp-login` |
+| 7 | HTTP | Initial Access (`TA0001`) | **T1190** | Exploit Public-Facing Application | SQLi syntax (`' OR 1=1`, `UNION SELECT`, `SELECT ... FROM`, `SLEEP(...)`, etc.) in path/body (URL-decoded) |
+| 8 | HTTP | Initial Access (`TA0001`) | **T1190** | Exploit Public-Facing Application | XSS patterns (`<script`, `javascript:`, `onerror=`, `document.cookie`) in path/body (URL-decoded) |
+| 9 | HTTP | Discovery (`TA0007`) | **T1083** | File and Directory Discovery | Path traversal (`../`, `..\`, `/etc/passwd`, `/etc/shadow`) in path/body (URL-decoded) |
+| 10 | HTTP | Execution (`TA0002`) | **T1059.004** | Unix Shell | Command injection (`;`, `\|`, `\|\|`, `&&`, `$(...)`, backticks + Unix command) in path/body |
+| 11 | HTTP | Reconnaissance (`TA0043`) | **T1595.002** | Active Scanning: Vulnerability Scanning | Sensitive paths (`/admin`, `/wp-admin`, `/phpmyadmin`, `/.env`, `/config.php`, `/.git`, etc.) or scanner User-Agent (`sqlmap`, `nikto`, `nmap`, `gobuster`, etc.) |
+
+---
+
+## 7. Directory Structure
 
 ```
 .
 ├── cmd/
-│   ├── backend/             # Entrypoint dịch vụ Backend API & Pipeline
-│   │   ├── Dockerfile
-│   │   └── main.go
-│   ├── http-honeypot/       # Entrypoint dịch vụ HTTP Honeypot
-│   │   ├── Dockerfile
-│   │   └── main.go
-│   └── ssh-honeypot/        # Entrypoint dịch vụ SSH Honeypot
-│       ├── Dockerfile
-│       └── main.go
+│   ├── backend/             # Backend API & Pipeline service (Dockerfile + main.go)
+│   ├── http-honeypot/       # HTTP Honeypot service (Dockerfile + main.go)
+│   └── ssh-honeypot/        # SSH Honeypot service (Dockerfile + main.go)
 ├── internal/
-│   ├── analysis/            # Module phân tích IOC & MITRE ATT&CK
-│   │   ├── ioc_extractor.go
-│   │   └── mitre_mapper.go
-│   ├── api/                 # Bộ điều hướng router và handlers (API & Dashboard)
-│   │   ├── dashboard_handler.go
-│   │   ├── event_handler.go
-│   │   ├── query_handler.go
-│   │   └── router.go
-│   ├── config/              # Quản lý nạp cấu hình hệ thống
-│   │   └── config.go
-│   ├── dashboard/           # Templates HTML và CSS giao diện người dùng
-│   │   └── templates/
-│   │       ├── attacks.html
-│   │       ├── events.html
-│   │       ├── index.html
-│   │       ├── iocs.html
-│   │       └── layout.html
-│   ├── httppot/             # Logic máy chủ HTTP Honeypot & templates
-│   │   ├── handler.go
-│   │   ├── server.go
-│   │   └── templates/
-│   ├── models/              # Định nghĩa dữ liệu (Event, IOC, AttackMapping)
-│   │   ├── attack.go
-│   │   ├── event.go
-│   │   └── ioc.go
-│   ├── pipeline/            # Luồng xử lý dữ liệu: Ingestion, Normalizer, Storage
-│   │   ├── ingestion.go
-│   │   ├── normalizer.go
-│   │   └── storage.go
-│   └── sshpot/              # Logic SSH Honeypot & Fake Ubuntu shell
-│       ├── fakeshell.go
-│       ├── handler.go
-│       └── server.go
-├── migrations/              # SQL khởi tạo bảng & index PostgreSQL
-│   └── 001_init.sql
-├── scripts/                 # Kịch bản sinh key & test tấn công
+│   ├── analysis/            # patterns.go, ioc_extractor.go, mitre_mapper.go, analysis_test.go
+│   ├── api/                 # router.go, event_handler.go, query_handler.go, dashboard_handler.go, api_test.go
+│   ├── config/              # Env config loader (config.go)
+│   ├── dashboard/templates/ # XSS-hardened HTML templates + Chart.js
+│   ├── httppot/             # Async HTTP honeypot, handler.go, server.go, httppot_test.go
+│   ├── models/              # Event, IOC, AttackMapping structs
+│   ├── pipeline/            # normalizer.go, ingestion.go, storage.go, pipeline_test.go
+│   └── sshpot/              # fakeshell.go, handler.go, server.go, sshpot_test.go
+├── migrations/
+│   └── 001_init.sql         # PostgreSQL schema & indexes
+├── scripts/
+│   ├── eda/                 # SQL queries (eda_queries.sql) & Markdown EDA report generator (report.go)
+│   ├── pentest/             # Automated Go Functional + Hardening pentest CLI (main.go)
+│   ├── backup_db.ps1        # Windows PostgreSQL backup script
+│   ├── backup_db.sh         # Linux/VPS PostgreSQL backup script
 │   ├── generate_ssh_hostkey.go
 │   └── test_attacks.sh
-├── docker-compose.yml       # Cấu hình triển khai đa container
-├── go.mod
-├── go.sum
-├── hostkey                  # SSH Private Key (RSA 2048-bit)
-└── README.md
+├── docs/                    # Architecture, operations, scope/scenarios, testing & EDA docs
+├── .dockerignore
+├── .env.example
+└── docker-compose.yml
 ```
 
 ---
 
-## 8. Lưu Ý An Toàn Bảo Mật
+## 8. Security & Hardening Notes
 
-- **Môi trường cách ly**: Tất cả các dịch vụ honeypot đều được triển khai bên trong mạng ảo cách ly của Docker (`honeypot-net`).
-- **Không thực thi lệnh thật**: Trình xử lý shell của SSH Honeypot hoàn toàn là giả lập (hardcoded output), **tuyệt đối không sử dụng `os/exec`** để chạy lệnh trên hệ điều hành chủ hoặc container.
-- **Giới hạn tài nguyên & Request Size**: HTTP Honeypot giới hạn kích thước body bằng `io.LimitReader(10KB)` để ngăn chặn tấn công từ chối dịch vụ (DoS / memory exhaustion).
-- **Mật khẩu an toàn**: Không cho phép bất kỳ truy cập thành công nào vào hệ thống thật; các phản hồi đăng nhập luôn thông báo thất bại (`Invalid credentials`).
-
+- **Container Hardening**: All Go services run as non-root `appuser` (`UID 10001`), `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, with `mem_limit`, `cpus`, `pids_limit`, and Docker log rotation (`10m x 3`).
+- **Network Isolation**: PostgreSQL `5432` is never exposed to the host; Backend `9090` binds `127.0.0.1` by default (accessed via SSH tunnel on VPS) and enforces `X-API-Key` on `POST /api/events`.
+- **No Real Command Execution**: SSH shell output is purely simulated (`fakeshell.go`, zero `os/exec`), with host keys stored in a persistent Docker volume (`sshdata`) rather than baked into the image.
+- **DoS & Payload Protection**: SSH enforces max 50 concurrent connections, 10s handshake / 30s idle / 2m max session deadlines, and line/command buffer caps; HTTP servers enforce header/read/write/idle timeouts and 10KB body / 64KB header caps; Normalizer strips `\x00` and invalid UTF-8.

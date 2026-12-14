@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 )
 
-// DashboardHandler phục vụ các trang giao diện HTML tĩnh cho dashboard
+// DashboardHandler serves static HTML UI pages for the dashboard
 type DashboardHandler struct {
 	indexTmpl   *template.Template
 	eventsTmpl  *template.Template
@@ -16,7 +16,7 @@ type DashboardHandler struct {
 	attacksTmpl *template.Template
 }
 
-// NewDashboardHandler nạp và biên dịch các file template giao diện
+// NewDashboardHandler loads and parses UI template files
 func NewDashboardHandler(templateDir string) (*DashboardHandler, error) {
 	layoutPath := filepath.Join(templateDir, "layout.html")
 
@@ -48,7 +48,7 @@ func NewDashboardHandler(templateDir string) (*DashboardHandler, error) {
 	}, nil
 }
 
-// HandleIndex hiển thị trang tổng quan thống kê
+// HandleIndex renders the overview statistics page
 func (h *DashboardHandler) HandleIndex(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
@@ -56,35 +56,35 @@ func (h *DashboardHandler) HandleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := h.indexTmpl.ExecuteTemplate(w, "layout.html", map[string]string{"Active": "index"}); err != nil {
-		log.Printf("[DASHBOARD] Lỗi render index: %v", err)
-		http.Error(w, "Lỗi hiển thị giao diện", http.StatusInternalServerError)
+		log.Printf("[DASHBOARD] Failed to render index: %v", err)
+		http.Error(w, "Failed to render UI", http.StatusInternalServerError)
 	}
 }
 
-// HandleEvents hiển thị trang bảng sự kiện honeypot
+// HandleEvents renders the honeypot events table page
 func (h *DashboardHandler) HandleEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := h.eventsTmpl.ExecuteTemplate(w, "layout.html", map[string]string{"Active": "events"}); err != nil {
-		log.Printf("[DASHBOARD] Lỗi render events: %v", err)
-		http.Error(w, "Lỗi hiển thị giao diện", http.StatusInternalServerError)
+		log.Printf("[DASHBOARD] Failed to render events: %v", err)
+		http.Error(w, "Failed to render UI", http.StatusInternalServerError)
 	}
 }
 
-// HandleIOCs hiển thị trang danh sách chỉ báo xâm phạm
+// HandleIOCs renders the indicators of compromise list page
 func (h *DashboardHandler) HandleIOCs(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := h.iocsTmpl.ExecuteTemplate(w, "layout.html", map[string]string{"Active": "iocs"}); err != nil {
-		log.Printf("[DASHBOARD] Lỗi render iocs: %v", err)
-		http.Error(w, "Lỗi hiển thị giao diện", http.StatusInternalServerError)
+		log.Printf("[DASHBOARD] Failed to render iocs: %v", err)
+		http.Error(w, "Failed to render UI", http.StatusInternalServerError)
 	}
 }
 
-// HandleAttacks hiển thị trang ma trận kỹ thuật tấn công ATT&CK
+// HandleAttacks renders the MITRE ATT&CK technique matrix page
 func (h *DashboardHandler) HandleAttacks(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := h.attacksTmpl.ExecuteTemplate(w, "layout.html", map[string]string{"Active": "attacks"}); err != nil {
-		log.Printf("[DASHBOARD] Lỗi render attacks: %v", err)
-		http.Error(w, "Lỗi hiển thị giao diện", http.StatusInternalServerError)
+		log.Printf("[DASHBOARD] Failed to render attacks: %v", err)
+		http.Error(w, "Failed to render UI", http.StatusInternalServerError)
 	}
 }
 

@@ -4,41 +4,51 @@ package sshpot
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"strings"
 	"unicode/utf8"
-
-	"golang.org/x/crypto/ssh"
 )
 
-// FakeShell mô phỏng môi trường bash tương tác và ghi nhận các lệnh được gõ
+const (
+	defaultHostname  = "ubuntu-srv-01"
+	defaultPrompt    = "root@ubuntu-srv-01:~# "
+	maxLineLen       = 1024
+	maxCommands      = 200
+	maxTotalCmdBytes = 16384
+)
+
+// FakeShell simulates an interactive bash environment and records typed commands
 type FakeShell struct {
-	commands []string
+	commands      []string
+	totalCmdBytes int
 }
 
-// NewFakeShell khởi tạo phiên bản shell giả lập mới
+// NewFakeShell initializes a new simulated shell instance
 func NewFakeShell() *FakeShell {
 	return &FakeShell{
 		commands: make([]string, 0),
 	}
 }
 
-// executeCommand xử lý lệnh hardcoded và trả về kết quả giả định cùng cờ báo thoát
+// executeCommand handles hardcoded commands and returns simulated output along with an exit flag
 func (s *FakeShell) executeCommand(rawCmd string) (string, bool) {
 	cmd := strings.TrimSpace(rawCmd)
 	if cmd == "" {
 		return "", false
 	}
-	s.commands = append(s.commands, cmd)
+	s.AddCommand(cmd)
 
 	switch {
-	case cmd == "exit":
+	case cmd == "exit" || cmd == "logout":
 		return "logout\r\n", true
 	case cmd == "whoami":
 		return "root\r\n", false
 	case cmd == "id":
 		return "uid=0(root) gid=0(root) groups=0(root)\r\n", false
 	case strings.HasPrefix(cmd, "uname"):
-		return "Linux honeypot 5.15.0-91-generic #101-Ubuntu SMP x86_64 GNU/Linux\r\n", false
+		return "Linux " + defaultHostname + " 5.15.0-91-generic #101-Ubuntu SMP x86_64 GNU/Linux\r\n", false
+	case cmd == "hostname":
+		return defaultHostname + "\r\n", false
 	case cmd == "pwd":
 		return "/root\r\n", false
 	case strings.HasPrefix(cmd, "ls"):
@@ -50,17 +60,45 @@ func (s *FakeShell) executeCommand(rawCmd string) (string, bool) {
 			"sys:x:3:3:sys:/dev:/usr/sbin/nologin\r\n" +
 			"nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\r\n"
 		return out, false
-	case cmd == "hostname":
-		return "honeypot\r\n", false
+	case cmd == "cat /etc/issue":
+		return "Ubuntu 22.04.3 LTS \\n \\l\r\n", false
+	case cmd == "cat /etc/os-release":
+		return "PRETTY_NAME=\"Ubuntu 22.04.3 LTS\"\r\nNAME=\"Ubuntu\"\r\nVERSION_ID=\"22.04\"\r\n", false
+	case cmd == "w" || cmd == "who":
+		return "root     pts/0        2026-12-14 08:12 (10.0.2.2)\r\n", false
+	case cmd == "uptime":
+		return " 08:15:22 up 14 days,  3:21,  1 user,  load average: 0.08, 0.03, 0.01\r\n", false
+	case cmd == "nproc":
+		return "2\r\n", false
+	case cmd == "ps" || strings.HasPrefix(cmd, "ps "):
+		return "  PID TTY          TIME CMD\r\n    1 ?        00:00:02 systemd\r\n  412 ?        00:00:00 sshd\r\n  984 pts/0    00:00:00 bash\r\n", false
+	case cmd == "ifconfig" || strings.HasPrefix(cmd, "ip "):
+		return "eth0: flags=4163<UP,BROADCAST,RUNNING,MULTICAST>  mtu 1500\r\n" +
+			"        inet 10.0.2.15  netmask 255.255.255.0  broadcast 10.0.2.255\r\n" +
+			"lo: flags=73<UP,LOOPBACK,RUNNING>  mtu 65536\r\n" +
+			"        inet 127.0.0.1  netmask 255.0.0.0\r\n", false
+	case cmd == "cd" || strings.HasPrefix(cmd, "cd "):
+		return "", false
+	case strings.HasPrefix(cmd, "echo "):
+		return strings.TrimPrefix(cmd, "echo ") + "\r\n", false
+	case strings.HasPrefix(cmd, "wget "):
+		return "--2026-12-14 08:15:22--  Resolving host... failed: Temporary failure in name resolution.\r\n", false
+	case strings.HasPrefix(cmd, "curl "):
+		return "curl: (6) Could not resolve host\r\n", false
 	default:
 		return fmt.Sprintf("bash: %s: command not found\r\n", cmd), false
 	}
 }
 
-// Run lắng nghe tương tác ký tự từ channel SSH, gửi prompt và phản hồi lệnh
-func (s *FakeShell) Run(channel ssh.Channel) {
-	_, _ = channel.Write([]byte("Welcome to Ubuntu 22.04.3 LTS\r\n\r\nroot@honeypot:~# "))
-	reader := bufio.NewReader(channel)
+// Run listens for character input from the SSH channel without an activity callback
+func (s *FakeShell) Run(rw io.ReadWriter) {
+	s.RunWithActivity(rw, nil)
+}
+
+// RunWithActivity listens for character input from rw, extends deadlines via onActivity, and responds to commands
+func (s *FakeShell) RunWithActivity(rw io.ReadWriter, onActivity func()) {
+	_, _ = rw.Write([]byte("Welcome to Ubuntu 22.04.3 LTS\r\n\r\n" + defaultPrompt))
+	reader := bufio.NewReader(rw)
 	var line []rune
 	var lastWasCR bool
 
@@ -69,56 +107,77 @@ func (s *FakeShell) Run(channel ssh.Channel) {
 		if err != nil {
 			break
 		}
+		if onActivity != nil {
+			onActivity()
+		}
 		if r == utf8.RuneError {
 			continue
 		}
 
 		if r == '\n' && lastWasCR {
-			// Nếu client gửi CRLF (\r\n), bỏ qua ký tự \n ngay sau \r để tránh kích hoạt Enter 2 lần
+			// If client sends CRLF (\r\n), skip the \n immediately following \r to avoid triggering Enter twice
 			lastWasCR = false
 			continue
 		}
 		lastWasCR = (r == '\r')
 
 		if r == '\r' || r == '\n' {
-			_, _ = channel.Write([]byte("\r\n"))
+			_, _ = rw.Write([]byte("\r\n"))
 			output, shouldExit := s.executeCommand(string(line))
 			if output != "" {
-				_, _ = channel.Write([]byte(output))
+				_, _ = rw.Write([]byte(output))
 			}
 			if shouldExit {
 				break
 			}
 			line = nil
-			_, _ = channel.Write([]byte("root@honeypot:~# "))
+			_, _ = rw.Write([]byte(defaultPrompt))
 		} else if r == 127 || r == '\b' {
 			if len(line) > 0 {
 				line = line[:len(line)-1]
-				_, _ = channel.Write([]byte("\b \b"))
+				_, _ = rw.Write([]byte("\b \b"))
 			}
 		} else if r == 3 { // Ctrl+C
 			line = nil
-			_, _ = channel.Write([]byte("^C\r\nroot@honeypot:~# "))
+			_, _ = rw.Write([]byte("^C\r\n" + defaultPrompt))
 		} else if r == 4 { // Ctrl+D
 			if len(line) == 0 {
 				break
 			}
 		} else if r >= 32 {
-			line = append(line, r)
-			_, _ = channel.Write([]byte(string(r)))
+			if len(line) < maxLineLen {
+				line = append(line, r)
+				_, _ = rw.Write([]byte(string(r)))
+			}
 		}
 	}
 }
 
-// AddCommand bổ sung một lệnh vào danh sách (dùng cho lệnh exec trực tiếp)
+// AddCommand appends a command to the list while enforcing per-session command count and byte caps
 func (s *FakeShell) AddCommand(cmd string) {
 	trimmed := strings.TrimSpace(cmd)
-	if trimmed != "" {
-		s.commands = append(s.commands, trimmed)
+	if trimmed == "" || len(s.commands) >= maxCommands {
+		return
 	}
+	remaining := maxTotalCmdBytes - s.totalCmdBytes
+	if remaining <= 0 {
+		return
+	}
+	if len(trimmed) > remaining {
+		cut := remaining
+		for cut > 0 && !utf8.RuneStart(trimmed[cut]) {
+			cut--
+		}
+		trimmed = trimmed[:cut]
+		if trimmed == "" {
+			return
+		}
+	}
+	s.commands = append(s.commands, trimmed)
+	s.totalCmdBytes += len(trimmed)
 }
 
-// GetCommands trả về danh sách các lệnh được nối với nhau bằng ký tự xuống dòng
+// GetCommands returns the recorded commands joined by newlines
 func (s *FakeShell) GetCommands() string {
 	return strings.Join(s.commands, "\n")
 }

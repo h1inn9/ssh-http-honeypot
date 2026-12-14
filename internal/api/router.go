@@ -7,9 +7,19 @@ import (
 	"honeypot-network/internal/pipeline"
 )
 
-// handleEventsMultiplexer phân luồng GET và POST trên endpoint /api/events
-func handleEventsMultiplexer(ingester *pipeline.Ingester, storage *pipeline.Storage) http.HandlerFunc {
-	postHandler := handlePostEvent(ingester)
+// securityHeadersMiddleware applies baseline HTTP security headers to all responses
+func securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// handleEventsMultiplexer dispatches GET and POST requests on /api/events
+func handleEventsMultiplexer(ingester *pipeline.Ingester, storage *pipeline.Storage, apiKey string) http.HandlerFunc {
+	postHandler := handlePostEvent(ingester, apiKey)
 	getHandler := handleGetEvents(storage)
 
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -19,18 +29,16 @@ func handleEventsMultiplexer(ingester *pipeline.Ingester, storage *pipeline.Stor
 		case http.MethodGet:
 			getHandler(w, r)
 		default:
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			_, _ = w.Write([]byte(`{"error":"phương thức không được hỗ trợ"}`))
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]string{"error": "method not allowed"})
 		}
 	}
 }
 
-// NewRouter khởi tạo ServeMux và đăng ký tất cả các endpoint API và giao diện
-func NewRouter(ingester *pipeline.Ingester, storage *pipeline.Storage, dashboard *DashboardHandler) http.Handler {
+// NewRouter initializes ServeMux and registers all API and UI endpoints
+func NewRouter(ingester *pipeline.Ingester, storage *pipeline.Storage, dashboard *DashboardHandler, apiKey string) http.Handler {
 	mux := http.NewServeMux()
 
-	// Đăng ký các route giao diện người dùng nếu có dashboard handler
+	// Register UI routes if dashboard handler is provided
 	if dashboard != nil {
 		mux.HandleFunc("/", dashboard.HandleIndex)
 		mux.HandleFunc("/events", dashboard.HandleEvents)
@@ -38,11 +46,11 @@ func NewRouter(ingester *pipeline.Ingester, storage *pipeline.Storage, dashboard
 		mux.HandleFunc("/attacks", dashboard.HandleAttacks)
 	}
 
-	// Endpoints quản lý và truy vấn sự kiện, IOC và ATT&CK
-	mux.HandleFunc("/api/events", handleEventsMultiplexer(ingester, storage))
+	// Endpoints for managing and querying events, IOCs, and ATT&CK mappings
+	mux.HandleFunc("/api/events", handleEventsMultiplexer(ingester, storage, apiKey))
 	mux.HandleFunc("/api/iocs", handleGetIOCs(storage))
 	mux.HandleFunc("/api/attacks", handleGetAttacks(storage))
 	mux.HandleFunc("/api/stats", handleGetStats(storage))
 
-	return mux
+	return securityHeadersMiddleware(mux)
 }
