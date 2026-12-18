@@ -46,8 +46,11 @@ func NewRouter(ingester *pipeline.Ingester, storage *pipeline.Storage, dashboard
 		mux.HandleFunc("/attacks", dashboard.HandleAttacks)
 	}
 
-	// Endpoints for managing and querying events, IOCs, and ATT&CK mappings
+	// Endpoints for managing and querying events, IOCs, ATT&CK mappings, and IP profiles
 	mux.HandleFunc("/api/events", handleEventsMultiplexer(ingester, storage, apiKey))
+	mux.HandleFunc("/api/ip-activity", handlePostIPActivity(storage, apiKey))
+	mux.HandleFunc("/api/ips", handleGetIPProfiles(storage))
+	mux.HandleFunc("/api/ips/creds", handleGetIPCredentials(storage))
 	mux.HandleFunc("/api/iocs", handleGetIOCs(storage))
 	mux.HandleFunc("/api/attacks", handleGetAttacks(storage))
 	mux.HandleFunc("/api/stats", handleGetStats(storage))

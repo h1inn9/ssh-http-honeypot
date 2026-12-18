@@ -6,6 +6,7 @@ hostkey
 .env
 .env.*
 !.env.example
+backups/
 
 # Personal notes,
 my_writing.md

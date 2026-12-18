@@ -16,7 +16,7 @@ import (
 	"honeypot-network/internal/models"
 )
 
-// SessionHandler handles an attacker's SSH session
+// SessionHandler handles an attacker's SSH session and reports events/IP activity to backend
 type SessionHandler struct {
 	backendURL    string
 	apiKey        string
@@ -29,6 +29,7 @@ type SessionHandler struct {
 	startTime     time.Time
 	httpClient    *http.Client
 	onActivity    func()
+	onCommands    func(string)
 }
 
 // NewSessionHandler initializes a SessionHandler with connection, auth, and backend reporting details
@@ -72,7 +73,12 @@ func (h *SessionHandler) HandleSession(channel ssh.Channel, requests <-chan *ssh
 	fakeShell := NewFakeShell()
 	defer func() {
 		_ = channel.Close()
-		h.logSessionEvent(fakeShell.GetCommands())
+		cmds := fakeShell.GetCommands()
+		if h.onCommands != nil {
+			h.onCommands(cmds)
+		} else {
+			h.logSessionEvent(cmds)
+		}
 	}()
 
 	for req := range requests {
@@ -125,17 +131,17 @@ func (h *SessionHandler) logSessionEvent(commands string) {
 	}
 }
 
-// sendEvent serializes an Event to JSON and POSTs it to the backend API
-func (h *SessionHandler) sendEvent(event models.Event) error {
-	body, err := json.Marshal(event)
+// postJSON sends a JSON payload to a backend API path with timeout and optional X-API-Key
+func (h *SessionHandler) postJSON(path string, payload any) error {
+	body, err := json.Marshal(payload)
 	if err != nil {
-		return fmt.Errorf("failed to marshal SSH event: %w", err)
+		return fmt.Errorf("failed to marshal JSON payload: %w", err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	apiURL := fmt.Sprintf("%s/api/events", h.backendURL)
+	apiURL := fmt.Sprintf("%s%s", h.backendURL, path)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, apiURL, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("failed to build HTTP request %s: %w", apiURL, err)
@@ -158,4 +164,14 @@ func (h *SessionHandler) sendEvent(event models.Event) error {
 		return fmt.Errorf("backend returned HTTP status %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// sendEvent serializes an Event to JSON and POSTs it to /api/events
+func (h *SessionHandler) sendEvent(event models.Event) error {
+	return h.postJSON("/api/events", event)
+}
+
+// sendIPActivity sends per-IP credential wordlists and adaptive behavior metadata to /api/ip-activity
+func (h *SessionHandler) sendIPActivity(act models.IPActivity) error {
+	return h.postJSON("/api/ip-activity", act)
 }

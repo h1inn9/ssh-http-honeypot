@@ -91,12 +91,13 @@ document.addEventListener("DOMContentLoaded", async () => {
         document.getElementById("stat-http-events").textContent = data.total_http_events.toLocaleString();
         document.getElementById("stat-total-iocs").textContent = data.total_iocs.toLocaleString();
 
-        // 2. Line Chart: Hourly events
-        const hourLabels = (data.events_per_hour || []).map(h => {
+        // 2. Line Chart: Hourly events (ordered chronologically left-to-right)
+        const hourlyPoints = [...(data.events_per_hour || [])].reverse();
+        const hourLabels = hourlyPoints.map(h => {
             const d = new Date(h.hour);
             return `${d.getHours()}:00`;
         });
-        const hourCounts = (data.events_per_hour || []).map(h => h.count);
+        const hourCounts = hourlyPoints.map(h => h.count);
 
         new Chart(document.getElementById("chart-events-hour"), {
             type: "line",

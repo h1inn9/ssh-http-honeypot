@@ -64,8 +64,13 @@ func main() {
 	}
 
 	server, err := sshpot.NewSSHServer(cfg.SSHListenAddr, cfg.SSHHostKeyPath, cfg.BackendAPIURL, sshpot.ServerOptions{
-		DestPort: cfg.SSHExposedPort,
-		APIKey:   cfg.APIKey,
+		DestPort:         cfg.SSHExposedPort,
+		APIKey:           cfg.APIKey,
+		MaxConnsPerIP:    cfg.SSHMaxConnsPerIP,
+		RejectAuthCount:  cfg.SSHRejectAuthCount,
+		MaxStaleAttempts: cfg.SSHMaxStaleAttempts,
+		DenyAllDuration:  cfg.SSHDenyAllDuration,
+		TrackerStatePath: cfg.SSHTrackerPath,
 	})
 	if err != nil {
 		log.Fatalf("[SSH] Failed to initialize SSH server: %v", err)

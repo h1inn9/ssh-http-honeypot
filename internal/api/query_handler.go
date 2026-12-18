@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"honeypot-network/internal/pipeline"
@@ -49,12 +50,25 @@ func parseEventFilter(r *http.Request) pipeline.EventFilter {
 		}
 	}
 
+	var excludeIPs []string
+	if ex := q.Get("exclude_ip"); ex != "" {
+		for _, part := range strings.Split(ex, ",") {
+			if trimmed := strings.TrimSpace(part); trimmed != "" {
+				excludeIPs = append(excludeIPs, trimmed)
+			}
+		}
+	}
+	hasCmdsRaw := strings.ToLower(strings.TrimSpace(q.Get("has_commands")))
+	hasCommands := hasCmdsRaw == "true" || hasCmdsRaw == "1"
+
 	return pipeline.EventFilter{
-		Type:     q.Get("type"),
-		SourceIP: q.Get("source_ip"),
-		FromTime: fromTime,
-		ToTime:   toTime,
-		Limit:    limit,
+		Type:        q.Get("type"),
+		SourceIP:    q.Get("source_ip"),
+		ExcludeIPs:  excludeIPs,
+		HasCommands: hasCommands,
+		FromTime:    fromTime,
+		ToTime:      toTime,
+		Limit:       limit,
 	}
 }
 
@@ -110,6 +124,35 @@ func handleGetStats(storage *pipeline.Storage) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, stats)
+	}
+}
+
+// handleGetIPProfiles handles GET /api/ips and returns persistent per-IP behavioral profiles
+func handleGetIPProfiles(storage *pipeline.Storage) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		limit := parseLimit(r, 100, 1000)
+		profiles, err := storage.QueryIPProfiles(r.Context(), limit)
+		if err != nil {
+			log.Printf("[API] Failed to query ip_profiles: %v", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database query error"})
+			return
+		}
+		writeJSON(w, http.StatusOK, profiles)
+	}
+}
+
+// handleGetIPCredentials handles GET /api/ips/creds and returns harvested username/password wordlists
+func handleGetIPCredentials(storage *pipeline.Storage) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		limit := parseLimit(r, 200, 1000)
+		sourceIP := strings.TrimSpace(r.URL.Query().Get("source_ip"))
+		creds, err := storage.QueryIPCredentials(r.Context(), sourceIP, limit)
+		if err != nil {
+			log.Printf("[API] Failed to query ip_credentials: %v", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database query error"})
+			return
+		}
+		writeJSON(w, http.StatusOK, creds)
 	}
 }
 

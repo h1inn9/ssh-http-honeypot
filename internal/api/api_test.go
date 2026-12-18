@@ -165,4 +165,32 @@ func TestDashboardRoutesAndParseLimit(t *testing.T) {
 			t.Errorf("parseLimit(%q) = %d, want %d", tc.query, got, tc.want)
 		}
 	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/events?type=ssh&exclude_ip=1.1.1.1,%202.2.2.2&has_commands=true", nil)
+	filter := parseEventFilter(req)
+	if filter.Type != "ssh" || !filter.HasCommands || len(filter.ExcludeIPs) != 2 || filter.ExcludeIPs[0] != "1.1.1.1" || filter.ExcludeIPs[1] != "2.2.2.2" {
+		t.Errorf("unexpected parseEventFilter result: %+v", filter)
+	}
+}
+
+func TestPostIPActivityAuthAndValidation(t *testing.T) {
+	router, ingester := newTestRouter(t, 2, "secret-test-key")
+	defer ingester.Close()
+
+	// Missing API key -> 401
+	req := httptest.NewRequest(http.MethodPost, "/api/ip-activity", bytes.NewBufferString(`{"source_ip":"198.51.100.1"}`))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("missing API key status = %d, want 401", rec.Code)
+	}
+
+	// Storage unavailable in unit router -> 503 after auth passes
+	req2 := httptest.NewRequest(http.MethodPost, "/api/ip-activity", bytes.NewBufferString(`{"source_ip":"198.51.100.1"}`))
+	req2.Header.Set("X-API-Key", "secret-test-key")
+	rec2 := httptest.NewRecorder()
+	router.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusServiceUnavailable {
+		t.Fatalf("nil storage status = %d, want 503", rec2.Code)
+	}
 }

@@ -69,3 +69,34 @@ CREATE TABLE IF NOT EXISTS attack_mappings (
 CREATE INDEX IF NOT EXISTS idx_attack_mappings_technique ON attack_mappings (technique_id);
 CREATE INDEX IF NOT EXISTS idx_attack_mappings_tactic ON attack_mappings (tactic_id);
 
+-- ip_profiles table: tracks per-IP persistence, commands, and adaptive anti-spam state
+CREATE TABLE IF NOT EXISTS ip_profiles (
+    source_ip       VARCHAR(45) PRIMARY KEY,
+    first_seen      TIMESTAMPTZ NOT NULL,
+    last_seen       TIMESTAMPTZ NOT NULL,
+    total_events    INTEGER NOT NULL DEFAULT 0,
+    ssh_events      INTEGER NOT NULL DEFAULT 0,
+    http_events     INTEGER NOT NULL DEFAULT 0,
+    rejected_auths  INTEGER NOT NULL DEFAULT 0,
+    unique_creds    INTEGER NOT NULL DEFAULT 0,
+    commands_seen   TEXT NOT NULL DEFAULT '',
+    behavior_label  VARCHAR(50) NOT NULL DEFAULT '',
+    deny_all_until  TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_ip_profiles_last_seen ON ip_profiles (last_seen DESC);
+
+-- ip_credentials table: deduplicated wordlist harvested per attacker IP
+CREATE TABLE IF NOT EXISTS ip_credentials (
+    source_ip     VARCHAR(45) NOT NULL,
+    username      VARCHAR(200) NOT NULL,
+    password      VARCHAR(200) NOT NULL,
+    first_seen    TIMESTAMPTZ NOT NULL,
+    last_seen     TIMESTAMPTZ NOT NULL,
+    attempt_count INTEGER NOT NULL DEFAULT 1,
+    accepted      BOOLEAN NOT NULL DEFAULT FALSE,
+    PRIMARY KEY (source_ip, username, password)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ip_creds_ip_count ON ip_credentials (source_ip, attempt_count DESC);
+

@@ -79,7 +79,12 @@ services:
     environment:
       - SSH_LISTEN_ADDR=0.0.0.0:2222
       - SSH_HOST_KEY_PATH=/app/data/hostkey
+      - SSH_TRACKER_PATH=/app/data/ip_tracker.json
       - SSH_EXPOSED_PORT=${SSH_PORT:-2222}
+      - SSH_REJECT_AUTH_COUNT=${SSH_REJECT_AUTH_COUNT:-10}
+      - SSH_MAX_STALE_ATTEMPTS=${SSH_MAX_STALE_ATTEMPTS:-5}
+      - SSH_DENY_ALL_DURATION=${SSH_DENY_ALL_DURATION:-24h}
+      - SSH_MAX_CONNS_PER_IP=${SSH_MAX_CONNS_PER_IP:-3}
       - BACKEND_API_URL=http://backend:9090
       - API_KEY=${API_KEY:-}
     logging: *default-logging

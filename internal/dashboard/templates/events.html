@@ -45,6 +45,11 @@
             <option value="http">HTTP Honeypot</option>
         </select>
         <input type="text" id="filter-ip" placeholder="Filter by source IP...">
+        <input type="text" id="filter-exclude-ip" placeholder="Exclude IPs (comma-separated)...">
+        <label style="display: flex; align-items: center; gap: 0.4rem; font-size: 0.9rem; cursor: pointer;">
+            <input type="checkbox" id="filter-has-commands">
+            Only SSH with commands
+        </label>
         <button class="filter-btn" id="btn-filter">Apply Filter</button>
     </div>
 </div>
@@ -75,10 +80,14 @@ async function loadEvents() {
     const tbody = document.getElementById("events-table-body");
     const typ = document.getElementById("filter-type").value;
     const ip = document.getElementById("filter-ip").value.trim();
+    const excludeIP = document.getElementById("filter-exclude-ip").value.trim();
+    const hasCmds = document.getElementById("filter-has-commands").checked;
 
     const params = new URLSearchParams();
     if (typ) params.set("type", typ);
     if (ip) params.set("source_ip", ip);
+    if (excludeIP) params.set("exclude_ip", excludeIP);
+    if (hasCmds) params.set("has_commands", "true");
     params.set("limit", "100");
 
     try {

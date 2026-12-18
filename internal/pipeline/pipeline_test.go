@@ -128,23 +128,25 @@ func TestBuildEventQuery(t *testing.T) {
 	from := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
 	to := from.Add(24 * time.Hour)
 	q, args := buildEventQuery(EventFilter{
-		Type:     "ssh",
-		SourceIP: "203.0.113.5",
-		FromTime: from,
-		ToTime:   to,
-		Limit:    5000, // exceeds 1000 -> clamped to 100
+		Type:        "ssh",
+		SourceIP:    "203.0.113.5",
+		ExcludeIPs:  []string{"77.239.124.209", "93.123.109.183"},
+		HasCommands: true,
+		FromTime:    from,
+		ToTime:      to,
+		Limit:       5000, // exceeds 1000 -> clamped to 100
 	})
 
-	for _, wantCol := range []string{"duration_ms", "http_status", "type = $1", "source_ip = $2", "timestamp >= $3", "timestamp <= $4", "LIMIT $5"} {
+	for _, wantCol := range []string{"duration_ms", "http_status", "type = $1", "source_ip = $2", "source_ip <> ALL($3::text[])", "COALESCE(ssh_commands, '') <> ''", "timestamp >= $4", "timestamp <= $5", "LIMIT $6"} {
 		if !strings.Contains(q, wantCol) {
 			t.Errorf("query missing %q:\n%s", wantCol, q)
 		}
 	}
-	if len(args) != 5 {
-		t.Fatalf("expected 5 args, got %d", len(args))
+	if len(args) != 6 {
+		t.Fatalf("expected 6 args, got %d", len(args))
 	}
-	if limit, ok := args[4].(int); !ok || limit != 100 {
-		t.Errorf("clamped limit arg = %v, want 100", args[4])
+	if limit, ok := args[5].(int); !ok || limit != 100 {
+		t.Errorf("clamped limit arg = %v, want 100", args[5])
 	}
 }
 
